@@ -1,0 +1,373 @@
+; ===== Clicker (replacement for 7Clicker) =====
+; Toggle key (forward side mouse button by default, changeable in the window) = turn the clicker on/off (only inside Roblox).
+; While it's ON, it only clicks while you HOLD left click (like 7Clicker).
+; Only clicks while Roblox is the active window.
+; ` (backtick) = pause/unpause while it's ON (e.g. while your inventory is open).
+; Settings window shows ON/OFF/PAUSED; a small overlay appears on top of Roblox while it's ON.
+#NoEnv
+#SingleInstance Force
+#MaxHotkeysPerInterval 9999
+SendMode Input
+SetBatchLines -1
+SetMouseDelay, -1
+
+; ----- Settings: change them in the window; they're saved in Clicker.ini next to this script -----
+; (the numbers below are only the defaults used the first time)
+iniFile := A_ScriptDir "\Clicker.ini"
+IniRead, cps,        %iniFile%, Settings, cps, 200        ; clicks per second
+IniRead, debounceMs, %iniFile%, Settings, debounceMs, 150 ; ignore a second toggle press within this many ms
+IniRead, beep,       %iniFile%, Settings, beep, 1         ; short beep on toggle: high = on, low = off
+IniRead, beepVol,    %iniFile%, Settings, beepVolume, 50  ; beep volume 0-100
+IniRead, overlay,    %iniFile%, Settings, overlay, 1      ; show the overlay on top of Roblox
+IniRead, toggleKey,  %iniFile%, Settings, toggleKey, XButton2
+; -------------------------------------------------------------------------------------------------
+
+clicking := false   ; = clicker is ON (armed)
+moving := false     ; = overlay is being moved
+paused := false     ; = paused with ` (inventory open)
+running := false    ; = the clicking loop is currently going
+suppressed := false ; = paused because a "no clicker" move is equipped (Keybinds tells us)
+IniRead, ovX, %iniFile%, Overlay, x, 20
+IniRead, ovY, %iniFile%, Overlay, y, 20
+holding := false    ; = you are physically holding left click (from AutoHotkey's mouse hook)
+physDown := false   ; = you are physically holding left click (from Windows raw input, a second independent check)
+lastToggle := 0
+
+; Second, independent way to see your REAL left button: Windows raw input.
+; It reports the physical mouse (the script's own clicks have no device, so they're ignored),
+; and unlike a hook, Windows never silently switches it off.
+; It's only switched on WHILE clicking (it reports every mouse movement, so leaving it on all the time is wasteful).
+OnMessage(0x00FF, "OnRawInput")              ; WM_INPUT
+
+; ----- Settings window -----
+Gui, Main:New, +MinimizeBox, Clicker
+Gui, Main:Font, s10, Segoe UI
+Gui, Main:Margin, 14, 12
+Gui, Main:Font, s20 bold
+Gui, Main:Add, Text, vStatusText w220 Center cC0392B, OFF
+Gui, Main:Font, s9 norm
+Gui, Main:Add, Text, vKeyText w220 Center c666666, % "Toggle: " KeyName(toggleKey) " | hold left click to click"
+Gui, Main:Font, s10
+Gui, Main:Add, Text, xm y+14 w110, Clicks per second
+Gui, Main:Add, Edit, x+0 yp-3 w60 Number vcps gApplySettings, %cps%
+Gui, Main:Add, UpDown, Range1-200, %cps%
+Gui, Main:Add, Text, xm y+10 w110, Debounce (ms)
+Gui, Main:Add, Edit, x+0 yp-3 w60 Number vdebounceMs gApplySettings, %debounceMs%
+Gui, Main:Add, UpDown, Range0-1000, %debounceMs%
+Gui, Main:Add, Checkbox, xm y+12 vbeep gApplySettings Checked%beep%, Beep on toggle
+Gui, Main:Add, Text, xm+18 y+8, Volume
+Gui, Main:Add, Slider, x+6 yp-4 w150 Range0-100 TickInterval25 ToolTip vbeepVol gBeepVolChanged, %beepVol%
+Gui, Main:Add, Checkbox, xm y+6 voverlay gApplySettings Checked%overlay%, Show overlay on top of Roblox
+Gui, Main:Add, Button, xm y+12 w220 vKeyBtn gCaptureKey, Change toggle key
+Gui, Main:Add, Button, xm y+6 w220 vMoveBtn gMoveOverlay, Move overlay
+Gui, Main:Show, AutoSize
+MakeBeeps()
+
+; ----- Overlay (click-through, never steals focus from Roblox) -----
+CreateOverlay()
+OnMessage(0x201, "OvDrag")   ; left-click on the overlay while moving = drag it
+OnMessage(0x5555, "RemoteOn")  ; RogueKeyboard's z sends this to turn the clicker on
+OnMessage(0x5556, "RemoteSuppress")  ; Keybinds: 1 = a "no clicker" move is equipped, 0 = switched to something else
+SetTimer, KeepOnTop, 5000          ; re-apply always-on-top every 5 seconds (Windows sometimes drops it)
+
+; Turn on the saved toggle key (only works while Roblox is the active window)
+Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+Hotkey, %toggleKey%, ToggleKey, On
+Hotkey, IfWinActive
+return
+
+; ----- "Change toggle key" button: waits for the next key or mouse button you press -----
+CaptureKey:
+GuiControl, Main:, KeyBtn, Press a key or mouse button... (Esc = cancel)
+newKey := ""
+ih := InputHook("T10")              ; give up after 10 seconds
+ih.KeyOpt("{All}", "E")             ; any keyboard key ends it
+ih.Start()
+while (ih.InProgress) {
+    for i, btn in ["XButton1", "XButton2", "MButton"] {   ; mouse buttons (left/right click not allowed)
+        if GetKeyState(btn, "P") {
+            newKey := btn
+            ih.Stop()
+            KeyWait, %btn%
+            break
+        }
+    }
+    Sleep, 10
+}
+if (newKey = "")
+    newKey := ih.EndKey
+if (newKey != "" && newKey != "Escape" && newKey != toggleKey) {
+    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+    Hotkey, %toggleKey%, Off
+    Hotkey, %newKey%, ToggleKey, On
+    Hotkey, IfWinActive
+    toggleKey := newKey
+    IniWrite, %toggleKey%, %iniFile%, Settings, toggleKey
+    GuiControl, Main:, KeyText, % "Toggle: " KeyName(toggleKey) " | hold left click to click"
+}
+GuiControl, Main:, KeyBtn, Change toggle key
+return
+
+MoveOverlay:
+if (!moving) {
+    moving := true
+    if !DllCall("IsWindowVisible", "Ptr", OvHwnd)
+        CreateOverlay()                              ; fresh box (same as restarting the script)
+    Gui, Ov:-E0x20                                   ; stop being click-through so it can be dragged
+    Gui, Ov:Show, x%ovX% y%ovY% NoActivate
+    GuiControl, Main:, MoveBtn, Done (drag the green box first)
+} else {
+    moving := false
+    WinGetPos, ovX, ovY,,, ahk_id %OvHwnd%
+    IniWrite, %ovX%, %iniFile%, Overlay, x
+    IniWrite, %ovY%, %iniFile%, Overlay, y
+    Gui, Ov:+E0x20                                   ; click-through again
+    if (!clicking || !overlay)
+        Gui, Ov:Hide
+    GuiControl, Main:, MoveBtn, Move overlay
+}
+return
+
+MainGuiClose:
+ExitApp
+
+KeepOnTop:
+if ((clicking && !paused && !suppressed && overlay) || moving)
+    DllCall("SetWindowPos", "Ptr", OvHwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)  ; topmost, no move/size/activate
+return
+
+ApplySettings:
+Gui, Main:Submit, NoHide
+if (cps < 1)
+    cps := 1
+IniWrite, %cps%, %iniFile%, Settings, cps
+IniWrite, %debounceMs%, %iniFile%, Settings, debounceMs
+IniWrite, %beep%, %iniFile%, Settings, beep
+IniWrite, %beepVol%, %iniFile%, Settings, beepVolume
+IniWrite, %overlay%, %iniFile%, Settings, overlay
+UpdateDisplay()
+return
+
+; Volume slider moved: rebuild the beep sounds at the new volume and play a preview
+BeepVolChanged:
+Gui, Main:Submit, NoHide
+IniWrite, %beepVol%, %iniFile%, Settings, beepVolume
+MakeBeeps()
+PlayBeep(true)
+return
+
+#IfWinActive, ahk_exe RobloxPlayerBeta.exe
+; Backtick: pause/unpause (still opens/closes your inventory in Roblox)
+*~`::
+if (!clicking)
+    return
+paused := !paused
+UpdateDisplay()
+if (!paused)
+    StartIfHeld()
+return
+
+ToggleKey:                     ; runs when you press your toggle key (set with "Change toggle key")
+if (A_TickCount - lastToggle < debounceMs)
+    return                     ; bounce from a worn button: ignore it
+lastToggle := A_TickCount
+SetClicking(!clicking)
+return
+
+; Holding left click: spam-click only while the clicker is ON and the button is physically held
+~LButton::
+holding := true
+Gosub, RunClicks
+return
+
+; The clicking loop. Starts when you press left click, or when the clicker turns on / resumes while you're already holding it.
+RunClicks:
+if (!clicking || paused || suppressed || running)
+    return
+running := true
+physDown := true                                ; you're holding it right now (the hook saw it)
+RawMouse(true)                                  ; from now on raw input reports when you let go
+interval := 1000 / cps
+next := Now()
+DllCall("Winmm.dll\timeBeginPeriod", "UInt", 1)    ; precise 1ms sleeps, only while clicking
+; Keep clicking only while EVERY check agrees you're still holding the button: if any one sees you let go, it stops
+while (clicking && !paused && !suppressed && holding && physDown && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe"))
+{
+    Click
+    next += interval
+    wait := Round(next - Now())
+    Sleep, % (wait > 0 ? wait : 0)                 ; AutoHotkey's own Sleep keeps the mouse/keyboard responsive (no busy-waiting)
+    if (Now() - next > 50)                         ; fell way behind (e.g. lag spike): don't burst-catch-up
+        next := Now()
+}
+DllCall("Winmm.dll\timeEndPeriod", "UInt", 1)
+RawMouse(false)
+running := false
+if (clicking && !WinActive("ahk_exe RobloxPlayerBeta.exe"))
+    SetClicking(false)         ; left Roblox: switch off and update the display
+return
+
+~LButton Up::
+holding := false
+return
+#IfWinActive
+
+SetClicking(on) {
+    global clicking, beep, paused
+    clicking := on
+    paused := false            ; turning on/off always clears the pause
+    UpdateDisplay()
+    if (beep)
+        PlayBeep(on)
+    if (on)
+        StartIfHeld()
+}
+
+UpdateDisplay() {
+    global clicking, paused, suppressed, overlay, ovX, ovY, moving, OvHwnd
+    if (clicking && (paused || suppressed)) {
+        GuiControl, Main:+cD68910, StatusText
+        GuiControl, Main:, StatusText, PAUSED
+    } else if (clicking) {
+        GuiControl, Main:+c1E8449, StatusText
+        GuiControl, Main:, StatusText, ON
+    } else {
+        GuiControl, Main:+cC0392B, StatusText
+        GuiControl, Main:, StatusText, OFF
+    }
+    if (clicking && !paused && !suppressed && overlay) {
+        if !DllCall("IsWindowVisible", "Ptr", OvHwnd)
+            CreateOverlay()                          ; fresh box every time it appears (same as restarting the script)
+        Gui, Ov:Show, x%ovX% y%ovY% NoActivate
+    }
+    else if (!moving)
+        Gui, Ov:Hide
+}
+
+Now() {
+    static freq := 0
+    if (!freq)
+        DllCall("QueryPerformanceFrequency", "Int64*", freq)
+    DllCall("QueryPerformanceCounter", "Int64*", t)
+    return t * 1000 / freq
+}
+
+RestoreTimer() {
+    DllCall("Winmm.dll\timeEndPeriod", "UInt", 1)
+}
+
+OvDrag(wParam, lParam, msg, hwnd) {
+    global OvHwnd, moving
+    if (moving && (hwnd = OvHwnd || DllCall("GetParent", "Ptr", hwnd, "Ptr") = OvHwnd))
+        PostMessage, 0xA1, 2,,, ahk_id %OvHwnd%      ; let Windows drag the box
+}
+
+RemoteOn(wParam, lParam, msg, hwnd) {
+    global clicking
+    if (!clicking)
+        SetClicking(true)
+}
+
+KeyName(k) {
+    static names := {XButton2: "Mouse forward button", XButton1: "Mouse back button", MButton: "Middle mouse button"}
+    return names.HasKey(k) ? names[k] : k
+}
+
+; Build (or rebuild) the green "CLICKER ON" box
+CreateOverlay() {
+    global OvHwnd
+    Gui, Ov:Destroy
+    Gui, Ov:New, +AlwaysOnTop -Caption +ToolWindow +E0x20 +HwndOvHwnd
+    Gui, Ov:Color, 1E8449
+    Gui, Ov:Font, s11 bold cWhite, Segoe UI
+    Gui, Ov:Margin, 10, 4
+    Gui, Ov:Add, Text,, CLICKER ON
+}
+
+; Raw input from the physical mouse: track the real left button (ignores the script's own clicks)
+OnRawInput(wParam, lParam) {
+    global physDown
+    static hdr := 8 + 2 * A_PtrSize          ; size of RAWINPUTHEADER
+    size := 0
+    DllCall("GetRawInputData", "Ptr", lParam, "UInt", 0x10000003, "Ptr", 0, "UInt*", size, "UInt", hdr)
+    if (size < hdr + 8)
+        return
+    VarSetCapacity(raw, size, 0)
+    if (DllCall("GetRawInputData", "Ptr", lParam, "UInt", 0x10000003, "Ptr", &raw, "UInt*", size, "UInt", hdr) <= 0)
+        return
+    if (NumGet(raw, 0, "UInt") != 0)          ; not a mouse event
+        return
+    if (!NumGet(raw, 8, "Ptr"))               ; no device = generated by a program (like this script): ignore
+        return
+    flags := NumGet(raw, hdr + 4, "UShort")   ; usButtonFlags
+    if (flags & 0x0002)                       ; left button released
+        physDown := false
+    else if (flags & 0x0001)                  ; left button pressed
+        physDown := true
+}
+
+; Switch raw mouse input on (while clicking) or off
+RawMouse(on) {
+    VarSetCapacity(rid, 8 + A_PtrSize, 0)
+    NumPut(0x01, rid, 0, "UShort")                      ; usage page: generic desktop
+    NumPut(0x02, rid, 2, "UShort")                      ; usage: mouse
+    NumPut(on ? 0x100 : 0x1, rid, 4, "UInt")            ; on: RIDEV_INPUTSINK, off: RIDEV_REMOVE
+    NumPut(on ? A_ScriptHwnd : 0, rid, 8, "Ptr")
+    DllCall("RegisterRawInputDevices", "Ptr", &rid, "UInt", 1, "UInt", 8 + A_PtrSize)
+}
+
+; Keybinds: wParam 1 = a "no clicker" move (e.g. Snarvindur) was equipped, 0 = switched to something else.
+; This never turns the clicker on or off: it only pauses it, and it resumes only if it was on.
+RemoteSuppress(wParam, lParam, msg, hwnd) {
+    global suppressed
+    suppressed := (wParam != 0)
+    UpdateDisplay()
+    if (!suppressed)
+        StartIfHeld()
+}
+
+; ----- Beeps with adjustable volume -----
+; Windows' built-in beep can't change volume, so the clicker writes two tiny sound files
+; (high = on, low = off) at the chosen volume and plays those instead.
+MakeBeeps() {
+    global beepVol
+    MakeTone(A_Temp "\clicker_on.wav",  1200, 60, beepVol)
+    MakeTone(A_Temp "\clicker_off.wav",  600, 60, beepVol)
+}
+
+PlayBeep(on) {
+    global beepVol
+    if (beepVol <= 0)
+        return
+    SoundPlay, % A_Temp (on ? "\clicker_on.wav" : "\clicker_off.wav")
+}
+
+; Write a short sine-wave tone as a .wav file (16-bit mono), with a quick fade in/out so it doesn't pop
+MakeTone(path, freq, ms, vol) {
+    rate := 22050
+    n := Round(rate * ms / 1000)
+    amp := 30000 * (vol / 100) ** 2          ; squared so the slider feels even to the ear
+    fade := Round(rate * 0.005)
+    f := FileOpen(path, "w", "CP0")
+    if !IsObject(f)
+        return
+    f.Write("RIFF"), f.WriteUInt(36 + n * 2), f.Write("WAVE")
+    f.Write("fmt "), f.WriteUInt(16), f.WriteUShort(1), f.WriteUShort(1)
+    f.WriteUInt(rate), f.WriteUInt(rate * 2), f.WriteUShort(2), f.WriteUShort(16)
+    f.Write("data"), f.WriteUInt(n * 2)
+    Loop, %n% {
+        i := A_Index - 1
+        env := Min(1, i / fade, (n - 1 - i) / fade)
+        f.WriteShort(Round(amp * env * Sin(6.2831853 * freq * i / rate)))
+    }
+    f.Close()
+}
+
+; If you're already holding left click (in Roblox) when the clicker turns on or resumes, start clicking right away
+StartIfHeld() {
+    global holding
+    if (GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe")) {
+        holding := true
+        SetTimer, RunClicks, -1
+    }
+}
