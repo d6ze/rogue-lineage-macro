@@ -35,6 +35,7 @@ clicking := false   ; = clicker is ON (armed)
 moving := false     ; = overlay is being moved
 paused := false     ; = paused with ` (inventory open)
 running := false    ; = the clicking loop is currently going
+startHeld := false  ; = the loop was started by StartIfHeld (not by a press), so re-check the button once raw input is on
 suppressed := false ; = paused because a "no clicker" move is equipped (Keybinds tells us)
 IniRead, ovX, %iniFile%, Overlay, x, 20
 IniRead, ovY, %iniFile%, Overlay, y, 20
@@ -190,6 +191,7 @@ return
 ; Holding left click: spam-click only while the clicker is ON and the button is physically held
 ~LButton::
 holding := true
+startHeld := false                              ; a real press: the hook just saw it, no extra check needed
 Gosub, RunClicks
 return
 
@@ -198,8 +200,11 @@ RunClicks:
 if (!clicking || paused || suppressed || running)
     return
 running := true
-physDown := true                                ; you're holding it right now (the hook saw it)
+physDown := true                                ; you're holding it right now (the hook saw it, or StartIfHeld checked)
 RawMouse(true)                                  ; from now on raw input reports when you let go
+if (startHeld && !LButtonDown())                ; started by StartIfHeld but you let go before raw input was on
+    physDown := false
+startHeld := false
 interval := 1000 / cps
 next := Now()
 DllCall("Winmm.dll\timeBeginPeriod", "UInt", 1)    ; precise 1ms sleeps, only while clicking
@@ -376,11 +381,21 @@ MakeTone(path, freq, ms, vol) {
     f.Close()
 }
 
-; If you're already holding left click (in Roblox) when the clicker turns on or resumes, start clicking right away
+; If you're already holding left click (in Roblox) when the clicker turns on or resumes, start clicking right away.
+; The hook's "physically down" can get stuck on down (Windows silently dropped the hook, or you let go over an
+; admin window / Ctrl+Alt+Del), so Windows' own button state must agree too. Otherwise it would start clicking
+; with nothing to stop it until your next click.
 StartIfHeld() {
-    global holding
-    if (GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe")) {
+    global holding, running, startHeld
+    if (!running && GetKeyState("LButton", "P") && LButtonDown() && WinActive("ahk_exe RobloxPlayerBeta.exe")) {
         holding := true
+        startHeld := true
         SetTimer, RunClicks, -1
     }
+}
+
+; Windows' own left-button state (doesn't depend on AutoHotkey's hook). Only trustworthy while this script
+; isn't clicking: its own clicks change it.
+LButtonDown() {
+    return DllCall("GetAsyncKeyState", "Int", 0x01, "Short") < 0
 }
