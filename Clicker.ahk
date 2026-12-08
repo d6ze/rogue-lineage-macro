@@ -14,13 +14,22 @@ SetMouseDelay, -1
 ; ----- Settings: change them in the window; they're saved in Clicker.ini next to this script -----
 ; (the numbers below are only the defaults used the first time)
 iniFile := A_ScriptDir "\Clicker.ini"
-IniRead, cps,        %iniFile%, Settings, cps, 200        ; clicks per second
+IniRead, cps,        %iniFile%, Settings, cps, 60         ; clicks per second (at most maxCps)
 IniRead, debounceMs, %iniFile%, Settings, debounceMs, 150 ; ignore a second toggle press within this many ms
 IniRead, beep,       %iniFile%, Settings, beep, 1         ; short beep on toggle: high = on, low = off
 IniRead, beepVol,    %iniFile%, Settings, beepVolume, 50  ; beep volume 0-100
 IniRead, overlay,    %iniFile%, Settings, overlay, 1      ; show the overlay on top of Roblox
 IniRead, toggleKey,  %iniFile%, Settings, toggleKey, XButton2
 ; -------------------------------------------------------------------------------------------------
+
+; Roblox only reads input once per frame, so clicks faster than its frame rate do nothing but
+; pile up in its input queue (and fire the game's click code over and over): that's what made
+; the client lag at 200 CPS. Capped at 60 (one click per frame at 60 FPS).
+maxCps := 60
+if (cps > maxCps)
+    cps := maxCps
+if (cps < 1)
+    cps := 1
 
 clicking := false   ; = clicker is ON (armed)
 moving := false     ; = overlay is being moved
@@ -50,7 +59,7 @@ Gui, Main:Add, Text, vKeyText w220 Center c666666, % "Toggle: " KeyName(toggleKe
 Gui, Main:Font, s10
 Gui, Main:Add, Text, xm y+14 w110, Clicks per second
 Gui, Main:Add, Edit, x+0 yp-3 w60 Number vcps gApplySettings, %cps%
-Gui, Main:Add, UpDown, Range1-200, %cps%
+Gui, Main:Add, UpDown, Range1-%maxCps%, %cps%
 Gui, Main:Add, Text, xm y+10 w110, Debounce (ms)
 Gui, Main:Add, Edit, x+0 yp-3 w60 Number vdebounceMs gApplySettings, %debounceMs%
 Gui, Main:Add, UpDown, Range0-1000, %debounceMs%
@@ -140,6 +149,10 @@ ApplySettings:
 Gui, Main:Submit, NoHide
 if (cps < 1)
     cps := 1
+if (cps > maxCps) {
+    cps := maxCps
+    GuiControl, Main:, cps, %cps%
+}
 IniWrite, %cps%, %iniFile%, Settings, cps
 IniWrite, %debounceMs%, %iniFile%, Settings, debounceMs
 IniWrite, %beep%, %iniFile%, Settings, beep
@@ -285,15 +298,15 @@ CreateOverlay() {
 }
 
 ; Raw input from the physical mouse: track the real left button (ignores the script's own clicks)
+; This runs for EVERY mouse movement while you hold the button (1000+ times a second on a gaming
+; mouse), so it's kept as cheap as possible: one buffer made once, one call per message.
 OnRawInput(wParam, lParam) {
     global physDown
     static hdr := 8 + 2 * A_PtrSize          ; size of RAWINPUTHEADER
-    size := 0
-    DllCall("GetRawInputData", "Ptr", lParam, "UInt", 0x10000003, "Ptr", 0, "UInt*", size, "UInt", hdr)
-    if (size < hdr + 8)
-        return
-    VarSetCapacity(raw, size, 0)
-    if (DllCall("GetRawInputData", "Ptr", lParam, "UInt", 0x10000003, "Ptr", &raw, "UInt*", size, "UInt", hdr) <= 0)
+    static full := hdr + 24                  ; + RAWMOUSE: a mouse report is always this size
+    static raw, made := VarSetCapacity(raw, 8 + 2 * A_PtrSize + 24, 0)
+    size := full
+    if (DllCall("GetRawInputData", "Ptr", lParam, "UInt", 0x10000003, "Ptr", &raw, "UInt*", size, "UInt", hdr, "Int") <= 0)
         return
     if (NumGet(raw, 0, "UInt") != 0)          ; not a mouse event
         return
