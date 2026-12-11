@@ -4,13 +4,14 @@
 ;   Hotbar   - what's in each hotbar slot, and which moves pause the Clicker while equipped
 ;   Keybinds - your key -> a move (follows the move if you change slots)
 ;   Macros   - a key -> a list of moves / waits / clicks (keys can be left empty = unbound)
-;   Settings - also start Clicker.ahk and the Mana Overlay with this, chat pause info
+;   Settings - also start Clicker.ahk and the Mana Overlay with this, backwards mana run on/off, chat pause info
 ; Everything is saved in Keybinds.ini next to this script.
 ; Closing the window keeps it running; double-click the tray icon to open it again. Exit from the tray menu.
 ; Needs AutoHotkey v1 (1.1.30 or newer).
 #NoEnv
 #SingleInstance Force
 #MaxHotkeysPerInterval 9999
+#KeyHistory 300                 ; remember the last 300 key events (tray icon > Open > View > Key history) for troubleshooting
 SendMode Input
 SetMouseDelay, -1
 SetWorkingDir %A_ScriptDir%
@@ -25,6 +26,17 @@ manaPath    := FileExist(A_ScriptDir "\Mana Overlay\ManaOverlay.ahk") ? A_Script
 IniRead, Enabled,     %iniFile%, General, enabled, 1
 IniRead, LaunchClick, %iniFile%, General, launchClicker, 1
 IniRead, LaunchMana,  %iniFile%, General, launchMana, 1
+IniRead, ManaRun,     %iniFile%, General, manaRun, 1      ; backwards mana run (double-tap S)
+IniRead, ManaRunSide, %iniFile%, General, manaRunSide, 1  ; sideways mana run (double-tap A / D)
+taps := {s: 0, a: 0, d: 0}, held := {w: false, a: false, s: false, d: false}   ; double-tap counters / keys you're holding
+IniRead, SprintCarry, %iniFile%, General, sprintCarry, 1  ; keep sprinting sideways after letting go of W
+wTaps := 0, sprinting := false, runActive := false, runArrow := ""             ; running state (see "Running" below)
+IniRead, DebugBeeps, %iniFile%, General, debugBeeps, 0   ; sound feedback for testing the sprint/mana-run detection
+IniRead, DashKey,    %iniFile%, General, dashKey, q      ; your dash key (so dashes during a run go the right way)
+dashOn := "", dashing := false
+MakeTone(A_Temp "\kb_low.wav", 600, 70, 45)              ; low beep
+MakeTone(A_Temp "\kb_high.wav", 1300, 70, 45)            ; high beep
+MakeTone(A_Temp "\kb_end.wav", 400, 140, 45)             ; long low beep
 IniRead, profList,    %iniFile%, General, profiles, Main|Moktari
 IniRead, curProf,     %iniFile%, General, current, Main
 
@@ -101,6 +113,12 @@ Gui, Tab, Settings
 Gui, Add, Checkbox, x40 y95 vEnabled Checked%Enabled%, Keybinds and macros on (they only work inside Roblox)
 Gui, Add, Checkbox, x40 y+14 vLaunchClick Checked%LaunchClick%, Also start the Clicker (Clicker.ahk in this folder)
 Gui, Add, Checkbox, x40 y+10 vLaunchMana Checked%LaunchMana%, Also start the Mana Overlay (Mana Overlay folder)
+Gui, Add, Checkbox, x40 y+10 vManaRun Checked%ManaRun%, Backwards mana run: double-tap S, keep holding S (holds W + Down arrow)
+Gui, Add, Checkbox, x40 y+10 vManaRunSide Checked%ManaRunSide%, Sideways mana run: double-tap A or D, keep holding (holds W, no camera turn)
+Gui, Add, Checkbox, x40 y+10 vSprintCarry Checked%SprintCarry%, Keep sprinting: W W, hold A/D/S, let go of W. Runs switch direction with W/A/S/D
+Gui, Add, Checkbox, x40 y+10 vDebugBeeps Checked%DebugBeeps%, Debug beeps: low = W W seen, high = sprint restarted or run started, long = released
+Gui, Add, Text, x40 y+12, Dash key (so a dash during a run goes the direction you hold):
+Gui, Add, Hotkey, x+8 yp-3 w80 vDashKey, %DashKey%
 Gui, Font, s9 c444444
 Gui, Add, Text, x40 y+20 w560
     , % "Chat: / or [ pauses all keybinds and macros. ] Enter or Esc turns them back on.`n`n"
@@ -237,6 +255,7 @@ Loop, %macroRows% {
 SaveAll()
 StartStopHelpers()
 SlotUsed("")                      ; start fresh: Clicker not paused by an equipped move
+SetDashKey(DashKey)
 FormatTime, now,, h:mm:ss tt
 GuiControl,, Status, Profile "%curProf%" saved %now%
 if (problems != "")
@@ -312,6 +331,209 @@ return
 ~=::SlotUsed("=")
 #IfWinActive
 
+; ----- Running: mana runs (double-tap S / A / D) and "keep sprinting" (W W, hold a direction, let go of W) -----
+; It's all ONE run that can change direction. Once a run starts, the script holds W for the game and keeps holding it
+; until you let go of all of W, A, S and D. The direction follows what you hold:
+;   W held -> forward (holds the Up arrow)    S held -> backwards (taps + holds Down)    only A / D -> sideways (no arrow)
+; Switching direction only swaps the arrow; the run's W is never released, so the run carries over.
+#If (WinActive("ahk_exe RobloxPlayerBeta.exe") && (ManaRun || ManaRunSide || SprintCarry))
+~$*w::RunKeyDown("w")
+~$*a::RunKeyDown("a")
+~$*s::RunKeyDown("s")
+~$*d::RunKeyDown("d")
+#If (held["a"] || runActive)
+~$*a up::RunKeyUp("a")
+#If (held["s"] || runActive)
+~$*s up::RunKeyUp("s")
+#If (held["d"] || runActive)
+~$*d up::RunKeyUp("d")
+; No ~ here: the script decides whether the game gets your W release (it doesn't while a run is going)
+#If (held["w"] || runActive)
+$*w up::RunWUp()
+#If
+
+RunKeyDown(k) {
+    global
+    if (held[k])                        ; holding a key repeats it: only the first press counts
+        return
+    held[k] := true
+    if (k = "w") {
+        wTaps := wTaps + 1
+        SetTimer, RunResetW, -350       ; W W within 350 ms = sprint
+        if (wTaps >= 2 && !sprinting) {
+            sprinting := true
+            DebugBeep("low")            ; W W seen
+        }
+        if (runActive)
+            RunUpdateDir()
+        return
+    }
+    taps[k] := taps[k] + 1
+    fn := Func("RunResetTaps").Bind(k)
+    SetTimer, % fn, -200                ; S / A / D double-tap within 200 ms = mana run
+    if (taps[k] = 2 && ((k = "s" && ManaRun) || (k != "s" && ManaRunSide))) {
+        if (!runActive)
+            RunStart(false)
+        RunUpdateDir()
+        return
+    }
+    if (runActive)
+        RunUpdateDir()
+}
+
+RunKeyUp(k) {
+    global
+    held[k] := false
+    if (runActive)
+        RunUpdateDir()
+}
+
+RunWUp() {
+    global
+    held["w"] := false
+    if (runActive) {                    ; run going: the game doesn't get the release, the run keeps W held
+        RunUpdateDir()
+        return
+    }
+    if (SprintCarry && sprinting && (held["a"] || held["s"] || held["d"])) {
+        RunStart(true)                  ; keep sprinting in the direction you're holding
+        RunUpdateDir()
+        return
+    }
+    Send {Blind}{w up}                  ; normal W release
+    sprinting := false
+}
+
+; Start a run. fromSprint: you were sprinting and let go of W (the game sees that release, so restart the sprint
+; instantly with two W re-presses). Otherwise (mana run): tap W, hold W. Both then tap Up, like the original macros.
+RunStart(fromSprint) {
+    global runActive, runArrow
+    runActive := true, runArrow := ""
+    if (fromSprint) {
+        Send {w up}{w down}
+        Sleep 10
+        Send {w up}{w down}
+    } else {
+        Send {w}
+        Sleep 10
+        Send {w down}
+    }
+    Sleep 10
+    Send {Up}
+    DebugBeep("high")                   ; run started
+    SetTimer, RunWatch, 50              ; safety net (see RunWatch)
+}
+
+; Point the run in the direction you're holding; end it when you're holding none of W, A, S, D
+RunUpdateDir() {
+    global held, runArrow
+    if (!held["w"] && !held["a"] && !held["s"] && !held["d"]) {
+        RunEnd()
+        return
+    }
+    want := held["w"] ? "Up" : (held["s"] ? "Down" : "")
+    if (want = runArrow)
+        return
+    if (runArrow != "")
+        Send {%runArrow% up}
+    if (want = "Down") {                ; like the backwards mana run: tap Down, then hold it
+        Send {Down}
+        Send {Down down}
+    } else if (want = "Up")
+        Send {Up down}
+    runArrow := want
+}
+
+RunEnd() {
+    global runActive, runArrow, sprinting
+    SetTimer, RunWatch, Off
+    if (runArrow != "")
+        Send {%runArrow% up}
+    Send {w up}
+    runActive := false, runArrow := "", sprinting := false
+    DebugBeep("end")                    ; run over, W released
+}
+
+RunResetW:
+wTaps := 0
+return
+
+; ----- Dash during a run -----
+; During a run the game sees W held, so a dash would go forward. When you press your dash key during a run and you're NOT
+; really holding W, the script lets go of W (and the arrow) first, sends the dash, then restarts the run (the game saw W
+; released, so it needs the same instant W re-press as "keep sprinting"). If you ARE holding W, it just dashes (forward).
+#If (runActive && WinActive("ahk_exe RobloxPlayerBeta.exe"))
+#If
+
+SetDashKey(key) {
+    global dashOn
+    Hotkey, If, (runActive && WinActive("ahk_exe RobloxPlayerBeta.exe"))
+    if (dashOn != "") {
+        Hotkey, $*%dashOn%, Off, UseErrorLevel
+        Hotkey, ~$*%dashOn% up, Off, UseErrorLevel
+    }
+    dashOn := ""
+    if (key != "") {
+        Hotkey, $*%key%, RunDash, On UseErrorLevel
+        if !ErrorLevel {
+            Hotkey, ~$*%key% up, RunDashUp, On UseErrorLevel
+            dashOn := key
+        }
+    }
+    Hotkey, If
+}
+
+RunDash:
+if (dashing)                            ; holding the dash key repeats it: only the first press counts
+    return
+dashing := true
+if (GetKeyState("w", "P")) {            ; you're really holding W: forward is the direction you want, so just dash
+    Send {Blind}{%dashOn% down}
+    return
+}
+if (runArrow != "")
+    Send {%runArrow% up}
+Send {w up}
+Sleep 10
+Send {Blind}{%dashOn% down}             ; the dash, now with only your real direction keys held
+Sleep 50
+Send {w up}{w down}                     ; restart the run (instant W re-press, like keep sprinting)
+Sleep 10
+Send {w up}{w down}
+Sleep 10
+Send {Up}
+runArrow := ""
+RunUpdateDir()                          ; put the direction arrow back (Down for S, Up for W)
+return
+
+RunDashUp:
+dashing := false
+return
+
+RunResetTaps(k) {
+    global taps
+    taps[k] := 0
+}
+
+; Every 50 ms during a run (also while chat-paused): if you left Roblox, end it; if a key release was missed, catch up.
+; This is what makes sure W / the arrows can never stay stuck down.
+RunWatch:
+if (!runActive) {
+    SetTimer, RunWatch, Off
+    return
+}
+if (!WinActive("ahk_exe RobloxPlayerBeta.exe")) {
+    for k_ in held
+        held[k_] := false
+    RunEnd()
+    return
+}
+for k_, v_ in held
+    if (v_ && !GetKeyState(k_, "P"))
+        held[k_] := false
+RunUpdateDir()
+return
+
 ; ----- Chat pause -----
 #IfWinActive, ahk_exe RobloxPlayerBeta.exe
 ~/::Suspend on
@@ -384,6 +606,11 @@ SaveAll() {
     IniWrite, %Enabled%, %iniFile%, General, enabled
     IniWrite, %LaunchClick%, %iniFile%, General, launchClicker
     IniWrite, %LaunchMana%, %iniFile%, General, launchMana
+    IniWrite, %ManaRun%, %iniFile%, General, manaRun
+    IniWrite, %ManaRunSide%, %iniFile%, General, manaRunSide
+    IniWrite, %SprintCarry%, %iniFile%, General, sprintCarry
+    IniWrite, %DebugBeeps%, %iniFile%, General, debugBeeps
+    IniWrite, %DashKey%, %iniFile%, General, dashKey
     IniWrite, %profList%, %iniFile%, General, profiles
     IniWrite, %curProf%, %iniFile%, General, current
     Loop, 12
@@ -577,4 +804,32 @@ SlotUsed(slot) {
     SetTitleMatchMode, 2
     DetectHiddenWindows, On
     PostMessage, 0x5556, %want%,,, Clicker.ahk ahk_class AutoHotkey
+}
+
+; ----- Debug beeps (Settings tab) -----
+DebugBeep(which) {
+    global DebugBeeps
+    if (DebugBeeps)
+        SoundPlay, % A_Temp "\kb_" which ".wav"
+}
+
+; Write a short tone as a .wav file (same as the Clicker's beeps), with a quick fade so it doesn't pop
+MakeTone(path, freq, ms, vol) {
+    rate := 22050
+    n := Round(rate * ms / 1000)
+    amp := 30000 * (vol / 100) ** 2
+    fade := Round(rate * 0.005)
+    f := FileOpen(path, "w", "CP0")
+    if !IsObject(f)
+        return
+    f.Write("RIFF"), f.WriteUInt(36 + n * 2), f.Write("WAVE")
+    f.Write("fmt "), f.WriteUInt(16), f.WriteUShort(1), f.WriteUShort(1)
+    f.WriteUInt(rate), f.WriteUInt(rate * 2), f.WriteUShort(2), f.WriteUShort(16)
+    f.Write("data"), f.WriteUInt(n * 2)
+    Loop, %n% {
+        i := A_Index - 1
+        env := Min(1, i / fade, (n - 1 - i) / fade)
+        f.WriteShort(Round(amp * env * Sin(6.2831853 * freq * i / rate)))
+    }
+    f.Close()
 }

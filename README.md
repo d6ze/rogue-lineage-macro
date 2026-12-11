@@ -17,5 +17,10 @@ In Roblox:
 - / or [ pauses all keys (for chat). ] Enter or Esc turns them back on.
 - Clicker: toggle key (default: forward side mouse button), then HOLD left click to click.
   ` (backtick) pauses it. Change the key/speed in the Clicker window.
+- Backwards mana run: double-tap S and keep holding it (turn it off on the Settings tab).
+  Sideways mana run: double-tap A or D and keep holding it (also on the Settings tab).
+  Keep sprinting: sprint with W W, hold A/D (sideways) or S (backwards), let go of W.
+  During any run, switch direction by holding W (forward), S (backwards) or only A/D (sideways).
+  Dashing during a run goes the way you're holding; set your dash key on the Settings tab (default Q).
 - Mana Overlay: Ctrl+Alt+M to move/resize it over your mana bar, Ctrl+Alt+M again to save.
   Ctrl+Alt+O for the opacity slider.
