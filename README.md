@@ -1,32 +1,103 @@
-ROBLOX MACROS - how to set up
+# Rogue Lineage macros
 
-1. Install AutoHotkey version 1 (NOT version 2): https://www.autohotkey.com
-   (on the download page pick "v1.1", the older version).
-2. Unzip this whole folder somewhere (e.g. your Desktop). Keep the files together.
-3. Double-click Keybinds.ahk. A window opens:
-   - Profile: pick or make a setup (one per character works well).
-   - Hotbar tab: type what's in each of your hotbar slots.
-   - Keybinds tab: pick a key and the move it should use.
-   - Macros tab: a key and a list of steps (move names, wait 200, click 10, clicker on).
-   - Settings tab: also start the Clicker and the Mana Overlay.
-   Click "Save & apply" after changes.
-4. Closing the window keeps it running (green H in the tray). Double-click the tray icon to reopen it.
-   Right-click the tray icon > Exit to stop everything.
+AutoHotkey scripts for Rogue Lineage (Roblox): keybinds and macros, an auto clicker, a mana bar overlay, mana runs, and cooldown numbers over your hotbar.
 
-In Roblox:
-- / or [ pauses all keys (for chat). ] Enter or Esc turns them back on.
-- Clicker: toggle key (default: forward side mouse button), then HOLD left click to click.
-  ` (backtick) pauses it. Change the key/speed in the Clicker window.
-  It pauses by itself while your inventory is open (Keybinds reads the screen; Settings tab >
-  Screen detection). If your Roblox window size changes, click Calibrate on the Settings tab.
-  (ScreenWatch.ahk does the screen reading; Keybinds starts and closes it.)
-- Cooldown numbers: a countdown shows over a hotbar slot after you use its move (left-click; right-click = snap
-  for the spells in your snap list). Cooldowns fill in by themselves for every known move (CooldownData.ahk);
-  change any box on the Hotbar tab. It guesses from your clicks.
-- Backwards mana run: double-tap S and keep holding it (turn it off on the Settings tab).
-  Sideways mana run: double-tap A or D and keep holding it (also on the Settings tab).
-  Keep sprinting: sprint with W W, hold A/D (sideways) or S (backwards), let go of W.
-  During any run, switch direction by holding W (forward), S (backwards) or only A/D (sideways).
-  Dashing during a run goes the way you're holding; set your dash key on the Settings tab (default Q).
-- Mana Overlay: Ctrl+Alt+M to move/resize it over your mana bar, Ctrl+Alt+M again to save.
-  Ctrl+Alt+O for the opacity slider.
+## Setup
+
+### 1. Install AutoHotkey v1.1
+
+Download it from https://www.autohotkey.com and pick **v1.1** (the older version), not v2. These scripts are written for v1.1 and won't run on v2.
+
+### 2. Get the files
+
+You need access to this repo first. It's private, so ask the owner to add you as a collaborator. You'll get an email invite to accept.
+
+**Option A: download a ZIP (no git needed)**
+
+1. On the repo page, click the green **Code** button, then **Download ZIP**.
+2. Unzip it somewhere you'll keep it, for example your Desktop. Keep all the files together in one folder.
+
+To update later, download the ZIP again and copy the new files over the old ones. Your settings (`.ini` files) aren't in the ZIP, so they're kept.
+
+**Option B: clone with git (easier to update)**
+
+Install Git for Windows from https://git-scm.com if you don't have it. Then open **Command Prompt** or **PowerShell** and run:
+
+```
+cd %USERPROFILE%\Desktop
+git clone https://github.com/d6ze/rogue-lineage-macro.git "Roblox Macros"
+```
+
+In PowerShell, use `cd $HOME\Desktop` for the first line instead.
+
+This makes a `Roblox Macros` folder on your Desktop. Git asks you to sign in to GitHub the first time, because the repo is private.
+
+To update later:
+
+```
+cd "%USERPROFILE%\Desktop\Roblox Macros"
+git pull
+```
+
+Your settings (`Keybinds.ini`, `Clicker.ini`, `ManaOverlay.ini`) are created on your PC the first time you run the scripts. They aren't part of the repo, so updating never overwrites them.
+
+### 3. Run it
+
+Double-click **Keybinds.ahk**. It also starts the Clicker, the Mana Overlay and the screen reader (`ScreenWatch.ahk`) for you, depending on the options on the Settings tab. A window opens:
+
+- **Profile:** pick or make a setup. One per character works well.
+- **Hotbar tab:** type what's in each hotbar slot. Cooldowns fill in by themselves for known moves; change any number if it's wrong.
+  - **Pause the Clicker while one of these is equipped:** starts with every spell. The **All spells** button refills it.
+  - **Spells you snap:** right-clicking these starts the shared snap cooldown. Starts with Gate, Snarvindur, Gelidus.
+- **Keybinds tab:** a key and the move it should use.
+- **Macros tab:** a key and a list of steps (move names, `wait 200`, `click 10`, `spam 100`, `clicker on`).
+- **Settings tab:** what to start, the mana runs, dash and perfect block keys, screen detection, cooldown numbers, Verto.
+
+Click **Save & apply** after changes.
+
+Closing the window keeps everything running. Double-click the green **H** in the tray to reopen it, or right-click it and choose **Exit** to stop everything.
+
+### 4. Screen setup (only if your window isn't 1920x1080 maximized)
+
+The screen detection comes set up for Roblox maximized on a 1920x1080 monitor. If your window is a different size, the Settings tab will say so:
+
+1. On the Settings tab, click **Calibrate screen...**
+2. In Roblox, open your inventory and put the mouse on the hotbar, below the move names.
+3. Press **F8**.
+
+Do it again whenever your Roblox window size changes. If you keep Verto in your inventory, also click **Set Verto's inventory spot...**, put the mouse on Verto's card, and press **F8**.
+
+## In Roblox
+
+- **Chat:** `/` or `[` pauses all keybinds and macros. `]`, Enter or Esc turns them back on.
+- **Clicker:**
+  - Press the toggle key (default: the forward side mouse button), then **hold** left click to click.
+  - It pauses by itself while your inventory is open. While a no-clicker move is equipped, it stops *before* the game switches to that move, so you don't misfire.
+  - Change its key and speed in the Clicker window. If screen detection is off, `` ` `` (backtick) pauses it instead.
+- **Cooldown numbers:** a countdown over a hotbar slot after you use its move. It guesses from your clicks, so a failed cast still counts.
+  - Left-click = use, right-click = snap (spells in your snap list; snaps share one cooldown).
+  - A normal Snarvindur cast puts all snaps on 4.5 s.
+  - **Verto** (right-click): 20 s cooldown, and it resets your other moves except Grapple. Turn it off on the Settings tab.
+  - **Perfect block:** every press of F starts a 3 s countdown, shown left of the hotbar. You can change the key and time, or turn it off, on the Settings tab.
+- **Mana runs** (each can be turned off on the Settings tab):
+  - **Backwards:** double-tap S and keep holding it.
+  - **Sideways:** double-tap A or D and keep holding it.
+  - **Keep sprinting:** sprint with W W, hold A/D (sideways) or S (backwards), then let go of W.
+  - **Switching direction during a run:** hold W (forward), S (backwards), or only A/D (sideways).
+  - **Dashing during a run** goes the way you're holding. Set your dash key on the Settings tab (default Q).
+- **Mana Overlay:** Ctrl+Alt+M to move or resize it over your mana bar, then Ctrl+Alt+M again to save. Ctrl+Alt+O opens the opacity slider.
+
+## If something goes wrong
+
+Press **F9** right after it happens. Keybinds saves its last 500 actions to `Keybinds_log.txt` in this folder. Send that file to whoever is helping you.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `Keybinds.ahk` | Start this one. Keybinds, macros, mana runs, settings window |
+| `Clicker.ahk` | The auto clicker (started by Keybinds) |
+| `ScreenWatch.ahk` | Reads the screen: inventory open, equipped slot, cooldown numbers (started by Keybinds) |
+| `CooldownData.ahk` | Built-in cooldowns for every move, and the spell list |
+| `Mana Overlay\` | The mana bar overlay (started by Keybinds) |
+| `*.ini` | Your personal settings, made on first run (not shared) |
