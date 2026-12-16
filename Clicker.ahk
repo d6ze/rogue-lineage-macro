@@ -19,6 +19,7 @@ IniRead, debounceMs, %iniFile%, Settings, debounceMs, 150 ; ignore a second togg
 IniRead, beep,       %iniFile%, Settings, beep, 1         ; short beep on toggle: high = on, low = off
 IniRead, beepVol,    %iniFile%, Settings, beepVolume, 50  ; beep volume 0-100
 IniRead, overlay,    %iniFile%, Settings, overlay, 1      ; show the overlay on top of Roblox
+IniRead, cursorPause, %iniFile%, Settings, cursorPause, 1 ; pause while the mouse cursor is visible (menus / inventory)
 IniRead, toggleKey,  %iniFile%, Settings, toggleKey, XButton2
 ; -------------------------------------------------------------------------------------------------
 
@@ -33,9 +34,12 @@ if (cps < 1)
 
 clicking := false   ; = clicker is ON (armed)
 moving := false     ; = overlay is being moved
-paused := false     ; = paused with ` (inventory open)
+paused := false     ; = paused with ` (only used when cursor pausing is off)
+curVis := false     ; = paused because the mouse cursor is visible in Roblox (inventory / a menu is open)
 running := false    ; = the clicking loop is currently going
 startHeld := false  ; = the loop was started by StartIfHeld (not by a press), so re-check the button once raw input is on
+invOpen := false    ; = your inventory is open (Keybinds reads it off the screen)
+invDetect := false  ; = Keybinds' screen detection is on (then the backtick does nothing: it could get out of sync)
 suppressed := false ; = paused because a "no clicker" move is equipped (Keybinds tells us)
 IniRead, ovX, %iniFile%, Overlay, x, 20
 IniRead, ovY, %iniFile%, Overlay, y, 20
@@ -68,6 +72,7 @@ Gui, Main:Add, Checkbox, xm y+12 vbeep gApplySettings Checked%beep%, Beep on tog
 Gui, Main:Add, Text, xm+18 y+8, Volume
 Gui, Main:Add, Slider, x+6 yp-4 w150 Range0-100 TickInterval25 ToolTip vbeepVol gBeepVolChanged, %beepVol%
 Gui, Main:Add, Checkbox, xm y+6 voverlay gApplySettings Checked%overlay%, Show overlay on top of Roblox
+Gui, Main:Add, Checkbox, xm y+6 vcursorPause gApplySettings Checked%cursorPause%, Pause while the mouse cursor is visible`n(inventory / menus; needs shift lock)
 Gui, Main:Add, Button, xm y+12 w220 vKeyBtn gCaptureKey, Change toggle key
 Gui, Main:Add, Button, xm y+6 w220 vMoveBtn gMoveOverlay, Move overlay
 Gui, Main:Show, AutoSize
@@ -77,7 +82,9 @@ MakeBeeps()
 CreateOverlay()
 OnMessage(0x201, "OvDrag")   ; left-click on the overlay while moving = drag it
 OnMessage(0x5555, "RemoteOn")  ; RogueKeyboard's z sends this to turn the clicker on
+OnMessage(0x5557, "RemoteInv")       ; Keybinds' screen detection: 1 = inventory open, 0 = closed, 2 = detection off
 OnMessage(0x5556, "RemoteSuppress")  ; Keybinds: 1 = a "no clicker" move is equipped, 0 = switched to something else
+SetTimer, CursorCheck, 30          ; watch whether the mouse cursor is showing (inventory / menus open)
 SetTimer, KeepOnTop, 5000          ; re-apply always-on-top every 5 seconds (Windows sometimes drops it)
 
 ; Turn on the saved toggle key (only works while Roblox is the active window)
@@ -142,8 +149,20 @@ MainGuiClose:
 ExitApp
 
 KeepOnTop:
-if ((clicking && !paused && !suppressed && overlay) || moving)
+if ((clicking && !paused && !curVis && !suppressed && overlay) || moving)
     DllCall("SetWindowPos", "Ptr", OvHwnd, "Ptr", -1, "Int", 0, "Int", 0, "Int", 0, "Int", 0, "UInt", 0x13)  ; topmost, no move/size/activate
+return
+
+; Every 30 ms: is the mouse cursor showing in Roblox? With shift lock it's hidden while you fight and shows up when your
+; inventory or a menu opens, so the clicker pauses then (and resumes by itself when the cursor hides again).
+CursorCheck:
+v := (WinActive("ahk_exe RobloxPlayerBeta.exe") && (invOpen || (cursorPause && !invDetect && CursorShowing()))) ? true : false
+if (v != curVis) {
+    curVis := v
+    UpdateDisplay()
+    if (!curVis)
+        StartIfHeld()
+}
 return
 
 ApplySettings:
@@ -159,6 +178,7 @@ IniWrite, %debounceMs%, %iniFile%, Settings, debounceMs
 IniWrite, %beep%, %iniFile%, Settings, beep
 IniWrite, %beepVol%, %iniFile%, Settings, beepVolume
 IniWrite, %overlay%, %iniFile%, Settings, overlay
+IniWrite, %cursorPause%, %iniFile%, Settings, cursorPause
 UpdateDisplay()
 return
 
@@ -173,7 +193,7 @@ return
 #IfWinActive, ahk_exe RobloxPlayerBeta.exe
 ; Backtick: pause/unpause (still opens/closes your inventory in Roblox)
 *~`::
-if (!clicking)
+if (!clicking || invDetect || cursorPause)   ; with cursor pausing on, the visible cursor already pauses it (no flip-flop to get out of sync)
     return
 paused := !paused
 UpdateDisplay()
@@ -197,7 +217,7 @@ return
 
 ; The clicking loop. Starts when you press left click, or when the clicker turns on / resumes while you're already holding it.
 RunClicks:
-if (!clicking || paused || suppressed || running)
+if (!clicking || paused || curVis || invOpen || suppressed || running)
     return
 running := true
 physDown := true                                ; you're holding it right now (the hook saw it, or StartIfHeld checked)
@@ -209,7 +229,7 @@ interval := 1000 / cps
 next := Now()
 DllCall("Winmm.dll\timeBeginPeriod", "UInt", 1)    ; precise 1ms sleeps, only while clicking
 ; Keep clicking only while EVERY check agrees you're still holding the button: if any one sees you let go, it stops
-while (clicking && !paused && !suppressed && holding && physDown && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe"))
+while (clicking && !paused && !curVis && !invOpen && !suppressed && holding && physDown && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe") && !(cursorPause && !invDetect && CursorShowing()))
 {
     Click
     next += interval
@@ -242,8 +262,8 @@ SetClicking(on) {
 }
 
 UpdateDisplay() {
-    global clicking, paused, suppressed, overlay, ovX, ovY, moving, OvHwnd
-    if (clicking && (paused || suppressed)) {
+    global clicking, paused, curVis, suppressed, overlay, ovX, ovY, moving, OvHwnd
+    if (clicking && (paused || curVis || suppressed)) {
         GuiControl, Main:+cD68910, StatusText
         GuiControl, Main:, StatusText, PAUSED
     } else if (clicking) {
@@ -253,7 +273,7 @@ UpdateDisplay() {
         GuiControl, Main:+cC0392B, StatusText
         GuiControl, Main:, StatusText, OFF
     }
-    if (clicking && !paused && !suppressed && overlay) {
+    if (clicking && !paused && !curVis && !suppressed && overlay) {
         if !DllCall("IsWindowVisible", "Ptr", OvHwnd)
             CreateOverlay()                          ; fresh box every time it appears (same as restarting the script)
         Gui, Ov:Show, x%ovX% y%ovY% NoActivate
@@ -278,6 +298,18 @@ OvDrag(wParam, lParam, msg, hwnd) {
     global OvHwnd, moving
     if (moving && (hwnd = OvHwnd || DllCall("GetParent", "Ptr", hwnd, "Ptr") = OvHwnd))
         PostMessage, 0xA1, 2,,, ahk_id %OvHwnd%      ; let Windows drag the box
+}
+
+; Keybinds read the screen: wParam 1 = inventory open, 0 = closed, 2 = screen detection off
+; (CursorCheck turns invOpen into the pause within 30 ms; the clicking loop also stops on it right away)
+RemoteInv(wParam, lParam, msg, hwnd) {
+    global invOpen, invDetect, paused
+    invDetect := (wParam != 2)
+    invOpen := (wParam = 1)
+    if (invDetect && paused) {
+        paused := false                ; the screen decides now, not the backtick
+        UpdateDisplay()
+    }
 }
 
 RemoteOn(wParam, lParam, msg, hwnd) {
@@ -336,13 +368,20 @@ RawMouse(on) {
 
 ; Keybinds: wParam 1 = a "no clicker" move (e.g. Snarvindur) was equipped, 0 = switched to something else.
 ; This never turns the clicker on or off: it only pauses it, and it resumes only if it was on.
+; Keybinds waits for this answer before equipping Snarvindur, so set the flag and answer at once
+; (the clicking loop stops at its next check); the window update happens right after.
 RemoteSuppress(wParam, lParam, msg, hwnd) {
     global suppressed
     suppressed := (wParam != 0)
-    UpdateDisplay()
-    if (!suppressed)
-        StartIfHeld()
+    SetTimer, SuppressFollowUp, -1
+    return 1
 }
+
+SuppressFollowUp:
+UpdateDisplay()
+if (!suppressed)
+    StartIfHeld()
+return
 
 ; ----- Beeps with adjustable volume -----
 ; Windows' built-in beep can't change volume, so the clicker writes two tiny sound files
@@ -398,4 +437,14 @@ StartIfHeld() {
 ; isn't clicking: its own clicks change it.
 LButtonDown() {
     return DllCall("GetAsyncKeyState", "Int", 0x01, "Short") < 0
+}
+
+; Is the mouse cursor currently shown? (GetCursorInfo, CURSOR_SHOWING flag)
+CursorShowing() {
+    static size := 16 + A_PtrSize
+    VarSetCapacity(ci, size, 0)
+    NumPut(size, ci, 0, "UInt")
+    if !DllCall("GetCursorInfo", "Ptr", &ci)
+        return false
+    return NumGet(ci, 4, "UInt") & 1
 }

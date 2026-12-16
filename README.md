@@ -17,6 +17,12 @@ In Roblox:
 - / or [ pauses all keys (for chat). ] Enter or Esc turns them back on.
 - Clicker: toggle key (default: forward side mouse button), then HOLD left click to click.
   ` (backtick) pauses it. Change the key/speed in the Clicker window.
+  It pauses by itself while your inventory is open (Keybinds reads the screen; Settings tab >
+  Screen detection). If your Roblox window size changes, click Calibrate on the Settings tab.
+  (ScreenWatch.ahk does the screen reading; Keybinds starts and closes it.)
+- Cooldown numbers: a countdown shows over a hotbar slot after you use its move (left-click; right-click = snap
+  for the spells in your snap list). Cooldowns fill in by themselves for every known move (CooldownData.ahk);
+  change any box on the Hotbar tab. It guesses from your clicks.
 - Backwards mana run: double-tap S and keep holding it (turn it off on the Settings tab).
   Sideways mana run: double-tap A or D and keep holding it (also on the Settings tab).
   Keep sprinting: sprint with W W, hold A/D (sideways) or S (backwards), let go of W.
