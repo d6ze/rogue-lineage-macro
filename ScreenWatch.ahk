@@ -18,7 +18,7 @@ names := [], cdTable := {}, cdEnd := {}, scr := {}
 eqSlot := 0                ; equipped slot 1-12 (0 = none), from your key presses and the screen
 seenSel := -1              ; equipped slot last seen on screen (-1 = not looked yet)
 invState := -1             ; what Keybinds / the Clicker were last told
-vertoHeld := false         ; Verto taken from the inventory is in your hand
+invHeld := ""              ; item taken from the inventory that's in your hand ("Verto", "Gate" or "")
 LoadSettings()
 
 OnMessage(0x5560, "MacroClick")      ; Keybinds: a macro clicked with this slot equipped (wParam = slot 1-12)
@@ -41,20 +41,35 @@ if (invState = 1)
 Cast("normal")
 return
 
-; Left-click on Verto's card with the inventory open = Verto is in your hand (equipping a hotbar slot = it isn't)
+; Left-click on an item's card with the inventory open (Verto, Gate: their spots are set on the Settings tab)
+; = that item is in your hand. Equipping a hotbar slot = it isn't.
 LeftInInventory() {
-    global vertoX, vertoY, vertoHeld
-    if (vertoX < 0 || !(hwnd := WinActive("ahk_exe RobloxPlayerBeta.exe")))
+    global invSpots, invHeld
+    if !(hwnd := WinActive("ahk_exe RobloxPlayerBeta.exe"))
         return
     ClientArea(hwnd, ox, oy, w, h)
     CoordMode, Mouse, Screen
     MouseGetPos, mx, my
-    if (Abs(mx - ox - vertoX) <= 28 && Abs(my - oy - vertoY) <= 28) {
-        vertoHeld := true
-        Log("left-click on Verto's card: Verto equipped")
-    }
+    for item, pt in invSpots
+        if (Abs(mx - ox - pt[1]) <= 28 && Abs(my - oy - pt[2]) <= 28) {
+            invHeld := item
+            Log("left-click on " item "'s card: " item " equipped")
+            return
+        }
 }
 ~RButton::RightClick()
+
+; R does the same as a right-click in Rogue Lineage (snaps ...). Holding it repeats: only the first press counts; not in chat.
+~r::
+if (rHeld || chatOpen)
+    return
+rHeld := true
+Log("R pressed (counts as a right-click)")
+RightClick()
+return
+~r up::
+rHeld := false
+return
 
 ; Chat open = typing, not playing (same keys as Keybinds' chat pause): the perfect block key doesn't count then
 ~/::
@@ -105,9 +120,17 @@ RightClick() {
     global
     local hwnd, ox, oy, w, h, mx, my
     Log("right-click (inventory " (invState = 1 ? "open" : "closed") ", slot " eqSlot ")")
+    if (invState = 1 && invHeld != "") {
+        ; you just took an item out of the inventory and used it without closing the inventory first
+        if (invHeld = "Verto")
+            VertoCast()
+        else
+            SnapItem(invHeld)
+        return
+    }
     if (invState = 1) {
-        if (!CdShow || !ScreenDetect || vertoX < 0 || !(hwnd := WinActive("ahk_exe RobloxPlayerBeta.exe"))) {
-            Log("  ignored: " (!CdShow ? "cooldown numbers off" : !ScreenDetect ? "screen detection off" : vertoX < 0 ? "Verto's spot isn't set" : "Roblox isn't the active window"))
+        if (!CdShow || !ScreenDetect || !(hwnd := WinActive("ahk_exe RobloxPlayerBeta.exe"))) {
+            Log("  ignored: " (!CdShow ? "cooldown numbers off" : !ScreenDetect ? "screen detection off" : "Roblox isn't the active window"))
             return
         }
         ClientArea(hwnd, ox, oy, w, h)
@@ -115,12 +138,15 @@ RightClick() {
         MouseGetPos, mx, my
         return                          ; (Verto is used with a right-click after you close the inventory)
     }
-    if (vertoHeld && !eqSlot) {        ; Verto from the inventory is in your hand (no hotbar slot equipped)
-        VertoCast()
+    if (invHeld != "" && !eqSlot) {    ; an item from the inventory is in your hand (no hotbar slot equipped)
+        if (invHeld = "Verto")
+            VertoCast()
+        else
+            SnapItem(invHeld)
         return
     }
-    if (vertoHeld)
-        Log("  Verto was taken out, but hotbar slot " eqSlot " is equipped: not Verto")
+    if (invHeld != "")
+        Log("  " invHeld " was taken out, but hotbar slot " eqSlot " is equipped: not " invHeld)
     Cast("snap")
 }
 
@@ -152,17 +178,17 @@ VertoCast() {
 }
 
 KeySlot(i) {
-    global eqSlot, vertoHeld
+    global eqSlot, invHeld
     if WinActive("ahk_exe RobloxPlayerBeta.exe")
-        eqSlot := i, vertoHeld := false                              ; (pressing it again may unequip it: the screen check sorts that out)
+        eqSlot := i, invHeld := ""                              ; (pressing it again may unequip it: the screen check sorts that out)
 }
 
 SlotMsg(wParam) {
-    global eqSlot, names, vertoHeld
+    global eqSlot, names, invHeld
     if (wParam >= 0 && wParam <= 12) {
         eqSlot := wParam
         if (wParam)
-            vertoHeld := false
+            invHeld := ""
         Log("Keybinds: equipped slot " wParam (wParam ? " (" names[wParam] ")" : ""))
     }
 }
@@ -203,8 +229,13 @@ LoadSettings() {
         cdEnd.Delete("~PB")
     if (!VertoTrack)
         cdEnd.Delete("Verto")
-    IniRead, vertoX, %iniFile%, Screen, vertoX, -1
-    IniRead, vertoY, %iniFile%, Screen, vertoY, -1
+    invSpots := {}                               ; items kept in the inventory: card spot (Roblox window pixels)
+    for _, item in ["Verto", "Gate"] {
+        IniRead, k, %iniFile%, Screen, % item "X", -1
+        IniRead, v, %iniFile%, Screen, % item "Y", -1
+        if (k >= 0 && v >= 0)
+            invSpots[item] := [k + 0, v + 0]
+    }
     spellSet := {}, v := AllSpells()
     Loop, Parse, v, `,
         spellSet[Trim(A_LoopField)] := true
@@ -281,7 +312,7 @@ Check() {
         if (sel != seenSel) {
             eqSlot := sel
             if (sel)
-                vertoHeld := false
+                invHeld := ""
             Log("screen: equipped slot " sel (sel ? " (" names[sel] ")" : ""))
         }
         seenSel := sel
@@ -411,6 +442,27 @@ Cast(kind, fromMacro := false) {
         cdEnd[name] := A_TickCount + c[1]
         Log(name " cooldown started (" (fromMacro ? "macro click" : "click") ", slot " eqSlot ")")
     }
+}
+
+; Right-click with a spell taken from the inventory (Gate ...): a snap, if it's in your snap list
+SnapItem(name) {
+    global snapSet, cdTable, CdShow, ScreenDetect
+    if (!CdShow || !ScreenDetect)
+        return
+    if (!snapSet.HasKey(name)) {
+        Log("right-click with " name " from the inventory: not in your snap list, ignored")
+        return
+    }
+    if IsCounting(name) {
+        Log("snap " name ": still on cooldown, ignored")
+        return
+    }
+    c := cdTable.HasKey(name) ? cdTable[name] : [0, 0]
+    if (c[2]) {
+        AllSnaps(c[2])
+        Log("snap " name " (from the inventory): all snaps on cooldown")
+    } else
+        Log("snap " name ": no snap cooldown set for it")
 }
 
 IsCounting(name) {

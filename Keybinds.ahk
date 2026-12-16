@@ -158,9 +158,10 @@ Gui, Add, Checkbox, x40 y+8 vCdShow Checked%CdShow%, Cooldown numbers over the h
 Gui, Add, Button, x40 y+8 w150 gCalibrate, Calibrate screen...
 Gui, Add, Text, x+10 yp+5 w420 vScrStatus c444444, (shows what it sees while you're in Roblox)
 Gui, Add, Checkbox, x40 y+12 vVertoTrack Checked%VertoTrack%, Verto (right-click): its cooldown, and it resets your moves except Grapple
-Gui, Add, Button, x40 y+6 w200 gVertoSpot, Set Verto's inventory spot...
+Gui, Add, Button, x40 y+6 w190 gVertoSpot, Set Verto's inventory spot...
+Gui, Add, Button, x+8 w190 gGateSpot, Set Gate's inventory spot...
 Gui, Font, s9 c444444
-Gui, Add, Text, x+10 yp+5 w370, Only if you keep Verto in your inventory (not on the hotbar)
+Gui, Add, Text, x+10 yp+5 w190, (only if you keep it in your inventory)
 Gui, Add, Text, x40 y+16 w560
     , % "Chat: / or [ pauses all keybinds and macros. ] Enter or Esc turns them back on. Settings here are shared by all profiles.`n"
     . "Closing this window keeps everything running (double-click the tray icon to reopen). Exit from the tray menu closes it all."
@@ -1161,18 +1162,28 @@ else
     MsgBox, 48, Calibrate screen, %calMsg%`n`nNothing was changed. Click Calibrate to try again.
 return
 
-; ----- Verto kept in the inventory: where its card is, so a right-click on it counts -----
+; ----- Items kept in the inventory (Verto, Gate): where the card is, so taking it out counts -----
 VertoSpot:
-MsgBox, 64, Verto's inventory spot
+spotItem := "Verto"
+Gosub, ItemSpot
+return
+
+GateSpot:
+spotItem := "Gate"
+Gosub, ItemSpot
+return
+
+ItemSpot:
+MsgBox, 64, %spotItem%'s inventory spot
     , % "1. Go into Roblox and open your inventory.`n"
-    . "2. Put the mouse on the middle of Verto's card.`n"
-    . "3. Press F8.`n`nClick OK first. (If your inventory gets rearranged and Verto moves, do this again.)"
+    . "2. Put the mouse on the middle of " spotItem "'s card.`n"
+    . "3. Press F8.`n`nClick OK first. (If your inventory gets rearranged and " spotItem " moves, do this again.)"
 Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
-Hotkey, F8, VertoSpotNow, On
+Hotkey, F8, ItemSpotNow, On
 Hotkey, IfWinActive
 return
 
-VertoSpotNow:
+ItemSpotNow:
 Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
 Hotkey, F8, Off
 Hotkey, IfWinActive
@@ -1180,12 +1191,13 @@ if (vsHwnd := WinActive("ahk_exe RobloxPlayerBeta.exe")) {
     ClientArea(vsHwnd, vsX, vsY, vsW, vsH)
     CoordMode, Mouse, Screen
     MouseGetPos, vsMX, vsMY
-    IniWrite, % vsMX - vsX, %iniFile%, Screen, vertoX
-    IniWrite, % vsMY - vsY, %iniFile%, Screen, vertoY
+    IniWrite, % vsMX - vsX, %iniFile%, Screen, %spotItem%X
+    IniWrite, % vsMY - vsY, %iniFile%, Screen, %spotItem%Y
     WatchReload()
-    MsgBox, 64, Verto's inventory spot, Saved. Left-click Verto's card to take it out, close the inventory, and your next right-click starts its cooldown.
+    MsgBox, 64, %spotItem%'s inventory spot, % "Saved. Left-click " spotItem "'s card to take it out, close the inventory, and your next right-click "
+        . (spotItem = "Verto" ? "starts its cooldown." : "counts as snapping it.")
 } else
-    MsgBox, 48, Verto's inventory spot, Roblox wasn't the active window. Nothing was changed.
+    MsgBox, 48, %spotItem%'s inventory spot, Roblox wasn't the active window. Nothing was changed.
 return
 
 CalibrateNow() {

@@ -65,7 +65,7 @@ The screen detection comes set up for Roblox maximized on a 1920x1080 monitor. I
 2. In Roblox, open your inventory and put the mouse on the hotbar, below the move names.
 3. Press **F8**.
 
-Do it again whenever your Roblox window size changes. If you keep Verto in your inventory, also click **Set Verto's inventory spot...**, put the mouse on Verto's card, and press **F8**.
+Do it again whenever your Roblox window size changes. If you keep Verto or Gate in your inventory, also click **Set Verto's inventory spot...** or **Set Gate's inventory spot...**, put the mouse on that item's card, and press **F8**.
 
 ## In Roblox
 
@@ -79,6 +79,8 @@ Do it again whenever your Roblox window size changes. If you keep Verto in your 
   - A normal Snarvindur cast puts all snaps on 4.5 s.
   - **Verto** (right-click): 21.5 s cooldown, and it resets your other moves except Grapple. Turn it off on the Settings tab.
     If Verto is in your inventory: left-click its card to take it out, close the inventory, then right-click to use it.
+  - **Gate** in your inventory works the same way: take it out, then right-click (or R) to snap it (it's in the default snap list).
+  - **R** counts the same as a right-click everywhere (snaps, Verto).
   - **Perfect block:** every press of F starts a 3 s countdown, shown left of the hotbar. You can change the key and time, or turn it off, on the Settings tab.
 - **Mana runs** (each can be turned off on the Settings tab):
   - **Backwards:** double-tap S and keep holding it.
