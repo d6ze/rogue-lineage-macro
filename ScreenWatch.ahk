@@ -18,6 +18,7 @@ names := [], cdTable := {}, cdEnd := {}, scr := {}
 eqSlot := 0                ; equipped slot 1-12 (0 = none), from your key presses and the screen
 seenSel := -1              ; equipped slot last seen on screen (-1 = not looked yet)
 invState := -1             ; what Keybinds / the Clicker were last told
+vertoHeld := false         ; Verto taken from the inventory is in your hand
 LoadSettings()
 
 OnMessage(0x5560, "MacroClick")      ; Keybinds: a macro clicked with this slot equipped (wParam = slot 1-12)
@@ -34,7 +35,25 @@ MakeBoxes()
 SetTimer, Check, 50
 return
 
-~LButton::Cast("normal")
+~LButton::
+if (invState = 1)
+    LeftInInventory()
+Cast("normal")
+return
+
+; Left-click on Verto's card with the inventory open = Verto is in your hand (equipping a hotbar slot = it isn't)
+LeftInInventory() {
+    global vertoX, vertoY, vertoHeld
+    if (vertoX < 0 || !(hwnd := WinActive("ahk_exe RobloxPlayerBeta.exe")))
+        return
+    ClientArea(hwnd, ox, oy, w, h)
+    CoordMode, Mouse, Screen
+    MouseGetPos, mx, my
+    if (Abs(mx - ox - vertoX) <= 28 && Abs(my - oy - vertoY) <= 28) {
+        vertoHeld := true
+        Log("left-click on Verto's card: Verto equipped")
+    }
+}
 ~RButton::RightClick()
 
 ; Chat open = typing, not playing (same keys as Keybinds' chat pause): the perfect block key doesn't count then
@@ -85,46 +104,67 @@ PbUp() {
 RightClick() {
     global
     local hwnd, ox, oy, w, h, mx, my
+    Log("right-click (inventory " (invState = 1 ? "open" : "closed") ", slot " eqSlot ")")
     if (invState = 1) {
-        if (!CdShow || !ScreenDetect || vertoX < 0 || !(hwnd := WinActive("ahk_exe RobloxPlayerBeta.exe")))
+        if (!CdShow || !ScreenDetect || vertoX < 0 || !(hwnd := WinActive("ahk_exe RobloxPlayerBeta.exe"))) {
+            Log("  ignored: " (!CdShow ? "cooldown numbers off" : !ScreenDetect ? "screen detection off" : vertoX < 0 ? "Verto's spot isn't set" : "Roblox isn't the active window"))
             return
+        }
         ClientArea(hwnd, ox, oy, w, h)
         CoordMode, Mouse, Screen
         MouseGetPos, mx, my
-        if (Abs(mx - ox - vertoX) <= 28 && Abs(my - oy - vertoY) <= 28)
-            VertoCast()
+        return                          ; (Verto is used with a right-click after you close the inventory)
+    }
+    if (vertoHeld && !eqSlot) {        ; Verto from the inventory is in your hand (no hotbar slot equipped)
+        VertoCast()
         return
     }
+    if (vertoHeld)
+        Log("  Verto was taken out, but hotbar slot " eqSlot " is equipped: not Verto")
     Cast("snap")
 }
 
 ; Verto: its own cooldown starts, and every move that isn't a spell is ready again (except Grapple)
 VertoCast() {
     global cdEnd, cdTable, spellSet, VertoTrack
-    if (!VertoTrack)
+    if (!VertoTrack) {
+        Log("Verto: tracking is off")
         return
-    if (cdEnd.HasKey("Verto") && cdEnd["Verto"] > A_TickCount)
+    }
+    if (cdEnd.HasKey("Verto") && cdEnd["Verto"] > A_TickCount) {      ; still counting: the game won't use it either
+        Log("Verto: still on cooldown (" Round((cdEnd["Verto"] - A_TickCount) / 1000, 1) " s left), ignored")
         return
-    gone := []
+    }
+    gone := [], kept := ""
     for n in cdEnd
         if (n != "Verto" && n != "Grapple" && SubStr(n, 1, 1) != "~" && !spellSet.HasKey(n))    ; (~PB = perfect block: not a move)
             gone.Push(n)
+        else if (cdEnd[n] > A_TickCount)
+            kept .= n " "
     for _, n in gone
         cdEnd.Delete(n)
-    ms := (cdTable.HasKey("Verto") && cdTable["Verto"][2]) ? cdTable["Verto"][2] : 20000
+    ms := (cdTable.HasKey("Verto") && cdTable["Verto"][2]) ? cdTable["Verto"][2] : 21500
     cdEnd["Verto"] := A_TickCount + ms
+    r := ""
+    for _, n in gone
+        r .= n " "
+    Log("VERTO: reset " (r = "" ? "nothing" : r) "| still counting: " (kept = "" ? "nothing" : kept))
 }
 
 KeySlot(i) {
-    global eqSlot
+    global eqSlot, vertoHeld
     if WinActive("ahk_exe RobloxPlayerBeta.exe")
-        eqSlot := i                              ; (pressing it again may unequip it: the screen check sorts that out)
+        eqSlot := i, vertoHeld := false                              ; (pressing it again may unequip it: the screen check sorts that out)
 }
 
 SlotMsg(wParam) {
-    global eqSlot
-    if (wParam >= 0 && wParam <= 12)
+    global eqSlot, names, vertoHeld
+    if (wParam >= 0 && wParam <= 12) {
         eqSlot := wParam
+        if (wParam)
+            vertoHeld := false
+        Log("Keybinds: equipped slot " wParam (wParam ? " (" names[wParam] ")" : ""))
+    }
 }
 
 ReloadMsg() {
@@ -238,8 +278,12 @@ Check() {
                 sel := A_Index
                 break
             }
-        if (sel != seenSel)
+        if (sel != seenSel) {
             eqSlot := sel
+            if (sel)
+                vertoHeld := false
+            Log("screen: equipped slot " sel (sel ? " (" names[sel] ")" : ""))
+        }
         seenSel := sel
     }
     Tell(open ? 1 : 0, sel)
@@ -252,6 +296,8 @@ Check() {
 Tell(state, sel) {
     global invState
     static lastS := -9, lastSel := -9, sent := 0
+    if (state != invState)
+        Log("inventory " (state = 1 ? "OPEN" : state = 0 ? "closed" : state = 2 ? "(detection off)" : "(window size doesn't match calibration)"))
     invState := state
     if (state = lastS && sel = lastSel && A_TickCount - sent < 2000)
         return
@@ -352,15 +398,19 @@ Cast(kind, fromMacro := false) {
         if (!snapSet.HasKey(name) || IsCounting(name))
             return
         c := cdTable.HasKey(name) ? cdTable[name] : [0, 0]
-        if (c[2])
+        if (c[2]) {
             AllSnaps(c[2])
+            Log("snap " name ": all snaps on cooldown")
+        }
         return
     }
     if (name = "Snarvindur")
         AllSnaps(Round(SnarvSnapCd() * 1000))
     c := cdTable.HasKey(name) ? cdTable[name] : [0, 0]
-    if (c[1] && !IsCounting(name))
+    if (c[1] && !IsCounting(name)) {
         cdEnd[name] := A_TickCount + c[1]
+        Log(name " cooldown started (" (fromMacro ? "macro click" : "click") ", slot " eqSlot ")")
+    }
 }
 
 IsCounting(name) {
@@ -434,5 +484,31 @@ Draw(ox, oy, show) {
         }
     }
 }
+
+; ----- Log: F9 (same key as Keybinds' log) saves ScreenWatch_log.txt next to this script -----
+Log(msg) {
+    global swLog
+    static last := 0
+    if !IsObject(swLog)
+        swLog := []
+    now := A_TickCount
+    swLog.Push(A_Hour ":" A_Min ":" A_Sec "." A_MSec "  (+" (last ? now - last : 0) " ms)  " msg)
+    last := now
+    if (swLog.Length() > 300)
+        swLog.RemoveAt(1)
+}
+
+~F9::
+t := "ScreenWatch, saved " A_Hour ":" A_Min ":" A_Sec "`nCounting now: "
+for n, e in cdEnd
+    if (e > A_TickCount)
+        t .= n " " Round((e - A_TickCount) / 1000, 1) "s  "
+t .= "`n`nLast actions, oldest first:`n"
+if IsObject(swLog)
+    for _, line in swLog
+        t .= line "`n"
+f := FileOpen(A_ScriptDir "\ScreenWatch_log.txt", "w")
+f.Write(t), f.Close()
+return
 
 #Include %A_ScriptDir%\CooldownData.ahk     ; built-in cooldowns for every move

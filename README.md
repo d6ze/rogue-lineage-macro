@@ -77,7 +77,8 @@ Do it again whenever your Roblox window size changes. If you keep Verto in your 
 - **Cooldown numbers:** a countdown over a hotbar slot after you use its move. It guesses from your clicks, so a failed cast still counts.
   - Left-click = use, right-click = snap (spells in your snap list; snaps share one cooldown).
   - A normal Snarvindur cast puts all snaps on 4.5 s.
-  - **Verto** (right-click): 20 s cooldown, and it resets your other moves except Grapple. Turn it off on the Settings tab.
+  - **Verto** (right-click): 21.5 s cooldown, and it resets your other moves except Grapple. Turn it off on the Settings tab.
+    If Verto is in your inventory: left-click its card to take it out, close the inventory, then right-click to use it.
   - **Perfect block:** every press of F starts a 3 s countdown, shown left of the hotbar. You can change the key and time, or turn it off, on the Settings tab.
 - **Mana runs** (each can be turned off on the Settings tab):
   - **Backwards:** double-tap S and keep holding it.

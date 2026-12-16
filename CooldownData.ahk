@@ -112,7 +112,7 @@ CdDefaults() {
     t["Triple Strike"] := "16,"
     t["Velo"] := ","
     t["Verdien"] := ",6.85"
-    t["Verto"] := ",20"                   ; right-click (Snap column); it also resets every non-spell cooldown
+    t["Verto"] := ",21.5"                 ; right-click (Snap column); it also resets every non-spell cooldown
     t["Vinifera's Song"] := "10,"
     t["Viribus"] := "3,"
     t["White Fire Charge"] := "5,"

@@ -7,7 +7,9 @@
 #NoEnv
 #SingleInstance Force
 #MaxHotkeysPerInterval 9999
+#InputLevel 1   ; this script's own hotkeys ignore the clicks it sends (they're sent at level 1, see below)
 SendMode Input
+SendLevel, 1    ; ...but other scripts DO see them: ScreenWatch counts the Clicker's clicks for the cooldown numbers
 SetBatchLines -1
 SetMouseDelay, -1
 

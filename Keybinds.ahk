@@ -1183,7 +1183,7 @@ if (vsHwnd := WinActive("ahk_exe RobloxPlayerBeta.exe")) {
     IniWrite, % vsMX - vsX, %iniFile%, Screen, vertoX
     IniWrite, % vsMY - vsY, %iniFile%, Screen, vertoY
     WatchReload()
-    MsgBox, 64, Verto's inventory spot, Saved. Right-clicking there with the inventory open now starts Verto's cooldown.
+    MsgBox, 64, Verto's inventory spot, Saved. Left-click Verto's card to take it out, close the inventory, and your next right-click starts its cooldown.
 } else
     MsgBox, 48, Verto's inventory spot, Roblox wasn't the active window. Nothing was changed.
 return
