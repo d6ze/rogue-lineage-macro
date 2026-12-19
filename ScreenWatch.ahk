@@ -18,11 +18,14 @@ names := [], cdTable := {}, cdEnd := {}, scr := {}
 eqSlot := 0                ; equipped slot 1-12 (0 = none), from your key presses and the screen
 seenSel := -1              ; equipped slot last seen on screen (-1 = not looked yet)
 invState := -1             ; what Keybinds / the Clicker were last told
+gateTyping := false        ; typing a Gate place right now
+clickerOn := false         ; the Clicker is auto clicking right now
 invHeld := ""              ; item taken from the inventory that's in your hand ("Verto", "Gate" or "")
 LoadSettings()
 
 OnMessage(0x5560, "MacroClick")      ; Keybinds: a macro clicked with this slot equipped (wParam = slot 1-12)
 OnMessage(0x5561, "ReloadMsg")       ; Keybinds: settings changed, read them again
+OnMessage(0x5564, "ClickerMsg")     ; Clicker: auto clicking started (1) / stopped (0)
 OnMessage(0x5562, "SlotMsg")         ; Keybinds: this slot was just equipped (wParam = 1-12, 0 = none)
 
 ; Your own key presses / clicks (no #If on purpose: these never make Windows wait on this script)
@@ -36,6 +39,8 @@ SetTimer, Check, 50
 return
 
 ~LButton::
+if (gateTyping)
+    return
 if (invState = 1)
     LeftInInventory()
 Cast("normal")
@@ -57,11 +62,14 @@ LeftInInventory() {
             return
         }
 }
-~RButton::RightClick()
+~RButton::
+if (!gateTyping)
+    RightClick()
+return
 
 ; R does the same as a right-click in Rogue Lineage (snaps ...). Holding it repeats: only the first press counts; not in chat.
 ~r::
-if (rHeld || chatOpen)
+if (rHeld || chatOpen || gateTyping)
     return
 rHeld := true
 Log("R pressed (counts as a right-click)")
@@ -105,7 +113,7 @@ PbDown() {
     if (pbHeld)                       ; holding the key repeats it: only the first press counts
         return
     pbHeld := true
-    if (!CdShow || chatOpen || !WinActive("ahk_exe RobloxPlayerBeta.exe"))
+    if (!CdShow || chatOpen || gateTyping || !WinActive("ahk_exe RobloxPlayerBeta.exe"))
         return
     cdEnd["~PB"] := A_TickCount + pbMs
 }
@@ -178,9 +186,16 @@ VertoCast() {
 }
 
 KeySlot(i) {
-    global eqSlot, invHeld
-    if WinActive("ahk_exe RobloxPlayerBeta.exe")
+    global eqSlot, invHeld, gateTyping
+    if (!gateTyping && WinActive("ahk_exe RobloxPlayerBeta.exe"))
         eqSlot := i, invHeld := ""                              ; (pressing it again may unequip it: the screen check sorts that out)
+}
+
+ClickerMsg(wParam) {
+    global clickerOn
+    clickerOn := (wParam = 1)
+    if (clickerOn)
+        Cast("normal", true)
 }
 
 SlotMsg(wParam) {
@@ -231,8 +246,8 @@ LoadSettings() {
         cdEnd.Delete("Verto")
     invSpots := {}                               ; items kept in the inventory: card spot (Roblox window pixels)
     for _, item in ["Verto", "Gate"] {
-        IniRead, k, %iniFile%, Screen, % item "X", -1
-        IniRead, v, %iniFile%, Screen, % item "Y", -1
+        IniRead, k, %iniFile%, P %prof% Hotbar, % item "X", -1             ; this profile's spot only (each character's inventory differs)
+        IniRead, v, %iniFile%, P %prof% Hotbar, % item "Y", -1
         if (k >= 0 && v >= 0)
             invSpots[item] := [k + 0, v + 0]
     }
@@ -318,6 +333,8 @@ Check() {
         seenSel := sel
     }
     Tell(open ? 1 : 0, sel)
+    if (clickerOn && !open)
+        Cast("normal", true)            ; auto clicking with this move out = it's being used
     Draw(ox, oy, true)
 }
 
@@ -429,7 +446,9 @@ Cast(kind, fromMacro := false) {
         if (!snapSet.HasKey(name) || IsCounting(name))
             return
         c := cdTable.HasKey(name) ? cdTable[name] : [0, 0]
-        if (c[2]) {
+        if (c[2] && name = "Gate")
+            GateWait(c[2])
+        else if (c[2]) {
             AllSnaps(c[2])
             Log("snap " name ": all snaps on cooldown")
         }
@@ -458,11 +477,45 @@ SnapItem(name) {
         return
     }
     c := cdTable.HasKey(name) ? cdTable[name] : [0, 0]
-    if (c[2]) {
+    if (!c[2]) {
+        Log("snap " name ": no snap cooldown set for it")
+        return
+    }
+    if (name = "Gate")
+        GateWait(c[2])
+    else {
         AllSnaps(c[2])
         Log("snap " name " (from the inventory): all snaps on cooldown")
+    }
+}
+
+; Gate: after the right-click you type a place ("Forest 3") and press Enter. Only a real gate puts the snaps on
+; cooldown: "cancel", Esc, Enter with nothing typed, or 30 s without Enter = no cooldown.
+; While you type, Keybinds' hotkeys and this script's key tracking are paused (like in chat).
+GateWait(ms) {
+    global gateTyping
+    if (gateTyping)
+        return
+    gateTyping := true
+    TellKeybindsTyping(1)
+    Log("Gate: waiting for you to type a place and press Enter")
+    Input, txt, V L60 T30, {Enter}{Esc}
+    el := ErrorLevel
+    gateTyping := false
+    TellKeybindsTyping(0)
+    txt := Trim(LTrim(Trim(txt), "/["))         ; you may open the chat box with / or [ first
+    if (el = "EndKey:Enter" && txt != "" && txt != "cancel") {
+        AllSnaps(ms)
+        Log("Gate to """ txt """: all snaps on cooldown")
     } else
-        Log("snap " name ": no snap cooldown set for it")
+        Log("Gate not used (" (el = "Timeout" ? "no Enter within 30 s" : el = "EndKey:Escape" ? "Esc" : txt = "cancel" ? "cancel" : "nothing typed") "): no cooldown")
+}
+
+; Keybinds pauses / resumes its hotkeys while you type the Gate place
+TellKeybindsTyping(on) {
+    SetTitleMatchMode, 2
+    DetectHiddenWindows, On
+    PostMessage, 0x5563, %on%,,, Keybinds.ahk ahk_class AutoHotkey
 }
 
 IsCounting(name) {

@@ -65,7 +65,7 @@ The screen detection comes set up for Roblox maximized on a 1920x1080 monitor. I
 2. In Roblox, open your inventory and put the mouse on the hotbar, below the move names.
 3. Press **F8**.
 
-Do it again whenever your Roblox window size changes. If you keep Verto or Gate in your inventory, also click **Set Verto's inventory spot...** or **Set Gate's inventory spot...**, put the mouse on that item's card, and press **F8**.
+Do it again whenever your Roblox window size changes. If you keep Verto or Gate in your inventory, also click **Set Verto's inventory spot...** or **Set Gate's inventory spot...**, put the mouse on that item's card, and press **F8**. These spots are saved per profile (each character's inventory is different); redo them if the card moves.
 
 ## In Roblox
 

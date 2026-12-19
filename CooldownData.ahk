@@ -45,7 +45,7 @@ CdDefaults() {
     t["Floresco"] := ",5.85"
     t["Flowing Counter"] := "10,"
     t["Fulmineus"] := "3,"
-    t["Gate"] := ",4.85"
+    t["Gate"] := ",6.5"    ; snap: starts when you press Enter on the place you typed (Assist Tool)
     t["Gelidus"] := ",4.85"
     t["Grapple"] := "7.5,"
     t["Grudge"] := "16,"

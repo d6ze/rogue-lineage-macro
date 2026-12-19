@@ -7,9 +7,9 @@
 #NoEnv
 #SingleInstance Force
 #MaxHotkeysPerInterval 9999
-#InputLevel 1   ; this script's own hotkeys ignore the clicks it sends (they're sent at level 1, see below)
 SendMode Input
-SendLevel, 1    ; ...but other scripts DO see them: ScreenWatch counts the Clicker's clicks for the cooldown numbers
+; (Our clicks stay invisible to hotkeys - including our own "~LButton Up", which would think you let go. ScreenWatch
+;  learns about clicking from a message instead: see TellWatch.)
 SetBatchLines -1
 SetMouseDelay, -1
 
@@ -46,6 +46,7 @@ suppressed := false ; = paused because a "no clicker" move is equipped (Keybinds
 IniRead, ovX, %iniFile%, Overlay, x, 20
 IniRead, ovY, %iniFile%, Overlay, y, 20
 holding := false    ; = you are physically holding left click (from AutoHotkey's mouse hook)
+pausedHold := false ; = got paused while you held the button: raw input stays on to know when you let go
 physDown := false   ; = you are physically holding left click (from Windows raw input, a second independent check)
 lastToggle := 0
 
@@ -160,6 +161,7 @@ return
 CursorCheck:
 v := (WinActive("ahk_exe RobloxPlayerBeta.exe") && (invOpen || (cursorPause && !invDetect && CursorShowing()))) ? true : false
 if (v != curVis) {
+    Log(v ? "PAUSE: " (invOpen ? "inventory open" : "mouse cursor visible") : "un-pause (cursor / inventory)")
     curVis := v
     UpdateDisplay()
     if (!curVis)
@@ -192,6 +194,8 @@ MakeBeeps()
 PlayBeep(true)
 return
 
+; (No "#If <expression>" mouse hotkeys in this script: Windows would wait on this script for every click, including
+;  the ones it sends itself, and freeze all input for a second at a time. The Snarvindur click block is in Keybinds.)
 #IfWinActive, ahk_exe RobloxPlayerBeta.exe
 ; Backtick: pause/unpause (still opens/closes your inventory in Roblox)
 *~`::
@@ -213,25 +217,33 @@ return
 ; Holding left click: spam-click only while the clicker is ON and the button is physically held
 ~LButton::
 holding := true
+pressT := A_TickCount
 startHeld := false                              ; a real press: the hook just saw it, no extra check needed
 Gosub, RunClicks
 return
 
 ; The clicking loop. Starts when you press left click, or when the clicker turns on / resumes while you're already holding it.
 RunClicks:
-if (!clicking || paused || curVis || invOpen || suppressed || running)
+if (!clicking || paused || curVis || invOpen || suppressed || running) {
+    Log("left click: NOT clicking (" (!clicking ? "clicker off" : paused ? "paused with backtick" : curVis ? (invOpen ? "inventory open" : "mouse cursor visible") : invOpen ? "inventory open" : suppressed ? "no-clicker move equipped" : "already clicking") ")")
     return
+}
+Log("clicking START" (startHeld ? " (you were already holding)" : ""))
+TellWatch(1)
 running := true
 physDown := true                                ; you're holding it right now (the hook saw it, or StartIfHeld checked)
 RawMouse(true)                                  ; from now on raw input reports when you let go
-if (startHeld && !LButtonDown())                ; started by StartIfHeld but you let go before raw input was on
+if (startHeld && !LButtonDown() && !pausedHold)  ; started by StartIfHeld but you let go before raw input was on
     physDown := false
+pausedHold := false
 startHeld := false
 interval := 1000 / cps
 next := Now()
 DllCall("Winmm.dll\timeBeginPeriod", "UInt", 1)    ; precise 1ms sleeps, only while clicking
 ; Keep clicking only while EVERY check agrees you're still holding the button: if any one sees you let go, it stops
-while (clicking && !paused && !curVis && !invOpen && !suppressed && holding && physDown && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe") && !(cursorPause && !invDetect && CursorShowing()))
+; (Not AutoHotkey's own "released" flag: it sometimes gets a release you didn't make, which stopped the clicking
+;  after one click while you were still holding. Raw input + the physical state only count your real mouse button.)
+while (clicking && !paused && !curVis && !invOpen && !suppressed && physDown && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe") && !(cursorPause && !invDetect && CursorShowing()))
 {
     Click
     next += interval
@@ -241,7 +253,17 @@ while (clicking && !paused && !curVis && !invOpen && !suppressed && holding && p
         next := Now()
 }
 DllCall("Winmm.dll\timeEndPeriod", "UInt", 1)
-RawMouse(false)
+Log("clicking STOP: " (!clicking ? "clicker off" : paused ? "backtick pause" : curVis ? "mouse cursor visible / inventory" : invOpen ? "inventory open" : suppressed ? "no-clicker move" : !physDown ? "you let go (raw input)" : !GetKeyState("LButton", "P") ? "you let go (physical state)" : !WinActive("ahk_exe RobloxPlayerBeta.exe") ? "Roblox not active" : "cursor visible"))
+; Paused (Snarvindur / a spell equipped, inventory, ...) while you still hold the button? Keep raw input on so we
+; keep knowing when you really let go: Windows' own button state says "up" now (our last click let go of it),
+; so on resume that's the only way to tell you're still holding.
+pausedHold := physDown && holding && GetKeyState("LButton", "P") && clicking
+    && (paused || curVis || invOpen || suppressed) && WinActive("ahk_exe RobloxPlayerBeta.exe")
+TellWatch(0)
+if (!pausedHold)
+    RawMouse(false)
+else
+    Log("  still holding while paused: watching the button to resume")
 running := false
 if (clicking && !WinActive("ahk_exe RobloxPlayerBeta.exe"))
     SetClicking(false)         ; left Roblox: switch off and update the display
@@ -249,11 +271,16 @@ return
 
 ~LButton Up::
 holding := false
+if (clicking && GetKeyState("LButton", "P"))
+    Log("!! a button RELEASE arrived but you're still holding it (fake release) - this would stop the clicking")
+else if (clicking)
+    Log("you let go after " (A_TickCount - pressT) " ms")
 return
 #IfWinActive
 
 SetClicking(on) {
     global clicking, beep, paused
+    Log("clicker " (on ? "ON" : "OFF"))
     clicking := on
     paused := false            ; turning on/off always clears the pause
     UpdateDisplay()
@@ -306,6 +333,8 @@ OvDrag(wParam, lParam, msg, hwnd) {
 ; (CursorCheck turns invOpen into the pause within 30 ms; the clicking loop also stops on it right away)
 RemoteInv(wParam, lParam, msg, hwnd) {
     global invOpen, invDetect, paused
+    if ((wParam = 1) != invOpen || (wParam != 2) != invDetect)
+        Log("ScreenWatch: " (wParam = 1 ? "inventory OPEN" : wParam = 0 ? "inventory closed" : "screen detection OFF"))
     invDetect := (wParam != 2)
     invOpen := (wParam = 1)
     if (invDetect && paused) {
@@ -340,7 +369,7 @@ CreateOverlay() {
 ; This runs for EVERY mouse movement while you hold the button (1000+ times a second on a gaming
 ; mouse), so it's kept as cheap as possible: one buffer made once, one call per message.
 OnRawInput(wParam, lParam) {
-    global physDown
+    global physDown, pausedHold, running
     static hdr := 8 + 2 * A_PtrSize          ; size of RAWINPUTHEADER
     static full := hdr + 24                  ; + RAWMOUSE: a mouse report is always this size
     static raw, made := VarSetCapacity(raw, 8 + 2 * A_PtrSize + 24, 0)
@@ -352,8 +381,13 @@ OnRawInput(wParam, lParam) {
     if (!NumGet(raw, 8, "Ptr"))               ; no device = generated by a program (like this script): ignore
         return
     flags := NumGet(raw, hdr + 4, "UShort")   ; usButtonFlags
-    if (flags & 0x0002)                       ; left button released
+    if (flags & 0x0002) {                     ; left button released
         physDown := false
+        if (pausedHold && !running) {          ; let go while paused: stop listening until the next clicking starts
+            pausedHold := false
+            RawMouse(false)
+        }
+    }
     else if (flags & 0x0001)                  ; left button pressed
         physDown := true
 }
@@ -374,6 +408,8 @@ RawMouse(on) {
 ; (the clicking loop stops at its next check); the window update happens right after.
 RemoteSuppress(wParam, lParam, msg, hwnd) {
     global suppressed
+    if ((wParam != 0) != suppressed)
+        Log("Keybinds: " (wParam ? "no-clicker move equipped: PAUSE" : "other move equipped: RESUME"))
     suppressed := (wParam != 0)
     SetTimer, SuppressFollowUp, -1
     return 1
@@ -427,8 +463,11 @@ MakeTone(path, freq, ms, vol) {
 ; admin window / Ctrl+Alt+Del), so Windows' own button state must agree too. Otherwise it would start clicking
 ; with nothing to stop it until your next click.
 StartIfHeld() {
-    global holding, running, startHeld
-    if (!running && GetKeyState("LButton", "P") && LButtonDown() && WinActive("ahk_exe RobloxPlayerBeta.exe")) {
+    global holding, running, startHeld, pausedHold, physDown
+    Log("resume check: " (running ? "already clicking" : !GetKeyState("LButton", "P") ? "not holding (hook)" : !WinActive("ahk_exe RobloxPlayerBeta.exe") ? "Roblox not active" : LButtonDown() ? "holding -> start" : (pausedHold && physDown) ? "still holding since the pause -> start" : "Windows says not holding -> wait for your next click"))
+    ; held = Windows says the button is down, or we were clicking, got paused, and raw input hasn't seen you let go
+    if (!running && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe")
+        && (LButtonDown() || (pausedHold && physDown))) {
         holding := true
         startHeld := true
         SetTimer, RunClicks, -1
@@ -450,3 +489,37 @@ CursorShowing() {
         return false
     return NumGet(ci, 4, "UInt") & 1
 }
+
+; Tell ScreenWatch we're clicking (1) / stopped (0): while we click, the equipped move counts as used (cooldowns)
+TellWatch(on) {
+    SetTitleMatchMode, 2
+    DetectHiddenWindows, On
+    PostMessage, 0x5564, %on%,,, ScreenWatch.ahk ahk_class AutoHotkey
+}
+
+; ----- Log: F9 (same key as Keybinds / ScreenWatch) saves Clicker_log.txt next to this script -----
+Log(msg) {
+    global ckLog
+    static last := 0
+    if !IsObject(ckLog)
+        ckLog := []
+    now := A_TickCount
+    ckLog.Push(A_Hour ":" A_Min ":" A_Sec "." A_MSec "  (+" (last ? now - last : 0) " ms)  " msg)
+    last := now
+    if (ckLog.Length() > 300)
+        ckLog.RemoveAt(1)
+}
+
+#If
+~F9::
+t := "Clicker, saved " A_Hour ":" A_Min ":" A_Sec "`n"
+t .= "Right now: clicker " (clicking ? "ON" : "OFF") ", clicking " (running ? "yes" : "no") ", backtick pause " paused ", cursor/inventory pause " curVis
+    . ", inventory " invOpen ", screen detection " invDetect ", no-clicker move " suppressed ", cursor setting " cursorPause
+    . "`nButton: hook " holding ", raw " physDown ", GetKeyState P " GetKeyState("LButton", "P") ", Windows " LButtonDown() ", paused-while-holding " pausedHold
+t .= "`n`nLast actions, oldest first:`n"
+if IsObject(ckLog)
+    for _, line in ckLog
+        t .= line "`n"
+f := FileOpen(A_ScriptDir "\Clicker_log.txt", "w")
+f.Write(t), f.Close()
+return

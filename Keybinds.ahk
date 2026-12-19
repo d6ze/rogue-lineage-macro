@@ -36,6 +36,7 @@ IniRead, DebugBeeps, %iniFile%, General, debugBeeps, 0   ; sound feedback for te
 IniRead, DashKey,    %iniFile%, General, dashKey, q      ; your dash key (so dashes during a run go the right way)
 IniRead, PbKey,      %iniFile%, General, pbKey, f        ; perfect block key (ScreenWatch shows its cooldown)
 IniRead, PbCd,       %iniFile%, General, pbCd, 3         ; perfect block cooldown, seconds
+IniRead, BlockMs,    %iniFile%, General, noClickerBlockMs, 500 ; after a no-clicker move is equipped: your left clicks are blocked this long
 IniRead, PbTrack,    %iniFile%, General, pbTrack, 1      ; show the perfect block cooldown
 IniRead, VertoTrack, %iniFile%, General, vertoTrack, 1   ; Verto: right-click cooldown + resets your moves
 dashOn := "", dashing := false
@@ -184,6 +185,7 @@ LoadProfile(curProf)
 Gui, Show, AutoSize, Roblox Keybinds
 Gosub, Apply
 OnMessage(0x5558, "WatchMsg")        ; ScreenWatch.ahk: inventory open? which slot is equipped?
+OnMessage(0x5563, "GateTyping")      ; ScreenWatch.ahk: you're typing a Gate place (1) / done (0)
 return
 
 ShowWindow:
@@ -298,6 +300,7 @@ Loop, %macroRows% {
 SaveAll()
 StartStopHelpers()
 SlotUsed("")                      ; start fresh: Clicker not paused by an equipped move
+SetRunKeys(ManaRun || ManaRunSide || SprintCarry)
 SetDashKey(DashKey)
 SetSlotGuards()
 WatchReload()                     ; ScreenWatch reads the saved settings again
@@ -400,6 +403,12 @@ return
 ; until you let go of all of W, A, S and D. The direction follows what you hold:
 ;   W held -> forward (holds the Up arrow)    S held -> backwards (taps + holds Down)    only A / D -> sideways (no arrow)
 ; Switching direction only swaps the arrow; the run's W is never released, so the run carries over.
+;
+; HOW THE KEYS ARE CAUGHT (new, Dec 18): plain hotkeys that SetRunKeys() switches on / off, no "#If <expression>".
+; With an #If expression, Windows waits on this script for every W/A/S/D press to check the condition - if the script
+; is busy that moment, all input hitches (up to a 1 s freeze). The conditions now live inside the handlers instead.
+; OLD VERSION (to go back: delete the RunKeys* section below and remove the /* and */ lines around this block):
+/*
 #If (WinActive("ahk_exe RobloxPlayerBeta.exe") && (ManaRun || ManaRunSide || SprintCarry))
 ~$*w::RunKeyDown("w")
 ~$*a::RunKeyDown("a")
@@ -415,6 +424,43 @@ return
 #If (held["w"] || runActive)
 $*w up::RunWUp()
 #If
+*/
+
+; Presses: only in Roblox, only with a run feature on (switched by SetRunKeys from Apply)
+RunKeysDown:
+RunKeyDown(SubStr(A_ThisHotkey, 4))     ; "~$*w" -> "w"
+return
+
+; Releases: caught everywhere (you may let go after tabbing out), only acted on if the run system is tracking the key
+RunKeysUp:
+rkK := SubStr(A_ThisHotkey, 4, 1)       ; "~$*a up" -> "a"
+if (held[rkK] || runActive)
+    RunKeyUp(rkK)
+return
+
+; No ~ on W's release: the script decides whether the game gets it (it doesn't while a run is going).
+; Not tracking W right now = hand the release straight back to the game.
+RunKeysWUp:
+if (held["w"] || runActive)
+    RunWUp()
+else
+    Send {Blind}{w up}
+return
+
+SetRunKeys(on) {
+    static made := false
+    if (!on && !made)
+        return
+    st := on ? "On" : "Off"
+    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+    for _, k in ["w", "a", "s", "d"]
+        Hotkey, ~$*%k%, RunKeysDown, %st%
+    Hotkey, IfWinActive
+    for _, k in ["a", "s", "d"]
+        Hotkey, ~$*%k% up, RunKeysUp, %st%
+    Hotkey, $*w up, RunKeysWUp, %st%
+    made := true
+}
 
 RunKeyDown(k) {
     global
@@ -480,6 +526,7 @@ RunStart(fromSprint) {
     global runActive, runArrow
     Critical                            ; finish these presses before anything else (a key release, the 50 ms check) runs
     runActive := true, runArrow := ""
+    DashKeys(true)
     Log("RUN START (" (fromSprint ? "from sprint" : "mana run") ")")
     if (fromSprint) {
         Send {w up}{w down}
@@ -523,6 +570,7 @@ RunEnd() {
     Critical
     Log("RUN END (released " (runArrow = "" ? "" : runArrow " + ") "W)")
     SetTimer, RunWatch, Off
+    DashKeys(false)
     for _, a in ["Up", "Down"]          ; let go of both arrows if either is down, whatever runArrow says
         if (a = runArrow || GetKeyState(a))
             Send {%a% up}
@@ -549,25 +597,38 @@ ReleaseStrayArrows() {
 ; During a run the game sees W held, so a dash would go forward. When you press your dash key during a run and you're NOT
 ; really holding W, the script lets go of W (and the arrow) first, sends the dash, then restarts the run (the game saw W
 ; released, so it needs the same instant W re-press as "keep sprinting"). If you ARE holding W, it just dashes (forward).
-#If (runActive && WinActive("ahk_exe RobloxPlayerBeta.exe"))
-#If
-
+; OLD VERSION: the dash hotkeys lived under an #If expression (to go back, restore these 2 lines and the old SetDashKey):
+;   #If (runActive && WinActive("ahk_exe RobloxPlayerBeta.exe"))
+;   #If
+; NEW: the dash hotkeys exist only in Roblox and are switched on when a run starts and off when it ends (DashKeys).
 SetDashKey(key) {
-    global dashOn
-    Hotkey, If, (runActive && WinActive("ahk_exe RobloxPlayerBeta.exe"))
+    global dashOn, runActive
+    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
     if (dashOn != "") {
         Hotkey, $*%dashOn%, Off, UseErrorLevel
         Hotkey, ~$*%dashOn% up, Off, UseErrorLevel
     }
     dashOn := ""
     if (key != "") {
-        Hotkey, $*%key%, RunDash, On UseErrorLevel
+        Hotkey, $*%key%, RunDash, Off UseErrorLevel           ; created switched off: a run switches it on
         if !ErrorLevel {
-            Hotkey, ~$*%key% up, RunDashUp, On UseErrorLevel
+            Hotkey, ~$*%key% up, RunDashUp, Off UseErrorLevel
             dashOn := key
         }
     }
-    Hotkey, If
+    Hotkey, IfWinActive
+    DashKeys(runActive)
+}
+
+DashKeys(on) {
+    global dashOn
+    if (dashOn = "")
+        return
+    st := on ? "On" : "Off"
+    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+    Hotkey, $*%dashOn%, %st%, UseErrorLevel
+    Hotkey, ~$*%dashOn% up, %st%, UseErrorLevel
+    Hotkey, IfWinActive
 }
 
 RunDash:
@@ -923,7 +984,31 @@ GuardStop() {
     r := ErrorLevel
     DllCall("QueryPerformanceCounter", "Int64*", t1)
     Log("Clicker stopped before the no-clicker move: waited " Round((t1 - t0) * 1000 / f, 1) " ms" (r = "FAIL" ? " (Clicker didn't answer)" : ""))
+    BlockClicks()
 }
+
+; For BlockMs after a no-clicker move is equipped, your left clicks don't reach the game (a reflex click from spamming
+; the move before would otherwise cast / backfire it). A plain hotkey switched on and off - no "#If <expression>",
+; which makes Windows wait on the script for every click and can freeze input.
+BlockClicks() {
+    global BlockMs
+    if (BlockMs <= 0)
+        return
+    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+    Hotkey, *LButton, ClickBlocked, On
+    Hotkey, IfWinActive
+    SetTimer, ClickBlockEnd, % -BlockMs
+}
+
+ClickBlocked:
+Log("BLOCKED a left click (no-clicker move just equipped)")
+return
+
+ClickBlockEnd:
+Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+Hotkey, *LButton, Off
+Hotkey, IfWinActive
+return
 
 ; Is the move in this hotbar slot ("1".."=") on the "no clicker" list?
 IsNoClick(slot) {
@@ -997,6 +1082,8 @@ SlotUsed(slot, fromScreen := false) {
     if (want = lastWant && slot != "")
         return
     Log("slot " (slot = "" ? "reset" : slot) (want ? " (no-clicker move: Clicker paused)" : "") (fromScreen ? " [seen on screen]" : ""))
+    if (want && fromScreen)
+        BlockClicks()
     lastWant := want
     SetTitleMatchMode, 2
     DetectHiddenWindows, On
@@ -1080,6 +1167,17 @@ WatchMsg(wParam, lParam) {
 }
 
 ; A macro clicked: tell ScreenWatch which slot was equipped (for the cooldown numbers)
+; While you type a Gate place ("Forest 3"), letters / numbers must not set off binds or macros: pause like in chat
+GateTyping(wParam) {
+    if (wParam) {
+        Suspend, On
+        Log("typing a Gate place: hotkeys paused")
+    } else {
+        Suspend, Off
+        Log("Gate place done: hotkeys back on")
+    }
+}
+
 WatchClick() {
     global eqSlot
     SetTitleMatchMode, 2
@@ -1191,10 +1289,10 @@ if (vsHwnd := WinActive("ahk_exe RobloxPlayerBeta.exe")) {
     ClientArea(vsHwnd, vsX, vsY, vsW, vsH)
     CoordMode, Mouse, Screen
     MouseGetPos, vsMX, vsMY
-    IniWrite, % vsMX - vsX, %iniFile%, Screen, %spotItem%X
-    IniWrite, % vsMY - vsY, %iniFile%, Screen, %spotItem%Y
+    IniWrite, % vsMX - vsX, %iniFile%, P %curProf% Hotbar, %spotItem%X     ; per profile: each character's inventory differs
+    IniWrite, % vsMY - vsY, %iniFile%, P %curProf% Hotbar, %spotItem%Y
     WatchReload()
-    MsgBox, 64, %spotItem%'s inventory spot, % "Saved. Left-click " spotItem "'s card to take it out, close the inventory, and your next right-click "
+    MsgBox, 64, %spotItem%'s inventory spot, % "Saved for the " curProf " profile. Left-click " spotItem "'s card to take it out, close the inventory, and your next right-click "
         . (spotItem = "Verto" ? "starts its cooldown." : "counts as snapping it.")
 } else
     MsgBox, 48, %spotItem%'s inventory spot, Roblox wasn't the active window. Nothing was changed.
