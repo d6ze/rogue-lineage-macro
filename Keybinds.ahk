@@ -31,6 +31,9 @@ IniRead, ManaRun,     %iniFile%, General, manaRun, 1      ; backwards mana run (
 IniRead, ManaRunSide, %iniFile%, General, manaRunSide, 1  ; sideways mana run (double-tap A / D)
 taps := {s: 0, a: 0, d: 0}, held := {w: false, a: false, s: false, d: false}   ; double-tap counters / keys you're holding
 IniRead, SprintCarry, %iniFile%, General, sprintCarry, 1  ; keep sprinting sideways after letting go of W
+IniRead, BlockRun, %iniFile%, General, blockRun, 1        ; sprinting / running + perfect block key = block without losing the run
+IniRead, CastRun, %iniFile%, General, castRun, 1          ; sprinting / running + left-click cast with a spell = cast without losing the run
+blockUntil := 0, fHeld := false, passDown := false, brKey := ""     ; Block Run / Cast Run / click block state
 wTaps := 0, sprinting := false, runActive := false, runArrow := ""             ; running state (see "Running" below)
 IniRead, DebugBeeps, %iniFile%, General, debugBeeps, 0   ; sound feedback for testing the sprint/mana-run detection
 IniRead, DashKey,    %iniFile%, General, dashKey, q      ; your dash key (so dashes during a run go the right way)
@@ -68,7 +71,7 @@ Gui, Add, DropDownList, x+8 ym w220 vProfSel gProfChanged
 Gui, Add, Button, x+10 ym-1 w70 gProfNew, New
 Gui, Add, Button, x+6 w70 gProfRename, Rename
 Gui, Add, Button, x+6 w70 gProfDelete, Delete
-Gui, Add, Tab3, xm y+10 w640 h500 vTabs, Hotbar|Keybinds|Macros|Settings
+Gui, Add, Tab3, xm y+10 w640 h530 vTabs, Hotbar|Keybinds|Macros|Settings
 
 ; ----- Hotbar tab -----
 Gui, Tab, Hotbar
@@ -147,6 +150,8 @@ Gui, Add, Checkbox, x40 y+10 vLaunchMana Checked%LaunchMana%, Also start the Man
 Gui, Add, Checkbox, x40 y+10 vManaRun Checked%ManaRun%, Backwards mana run: double-tap S, keep holding S (holds W + Down arrow)
 Gui, Add, Checkbox, x40 y+10 vManaRunSide Checked%ManaRunSide%, Sideways mana run: double-tap A or D, keep holding (holds W, no camera turn)
 Gui, Add, Checkbox, x40 y+10 vSprintCarry Checked%SprintCarry%, Keep sprinting: W W, hold A/D/S, let go of W. Runs switch direction with W/A/S/D
+Gui, Add, Checkbox, x40 y+10 vBlockRun Checked%BlockRun%, Block Run (sprint + block key)
+Gui, Add, Checkbox, x+30 vCastRun Checked%CastRun%, Cast Run (sprint + left-click a spell)
 Gui, Add, Checkbox, x40 y+10 vDebugBeeps Checked%DebugBeeps%, Debug beeps: low = W W seen, high = sprint restarted or run started, long = released
 Gui, Add, Text, x40 y+12, Dash key (so a dash during a run goes the direction you hold):
 Gui, Add, Hotkey, x+8 yp-3 w80 vDashKey, %DashKey%
@@ -169,7 +174,7 @@ Gui, Add, Text, x40 y+16 w560
 Gui, Font, s10 cDefault
 
 Gui, Tab
-Gui, Add, Button, xm y558 w160 Default gApply, Save && apply
+Gui, Add, Button, xm y588 w160 Default gApply, Save && apply
 Gui, Add, Text, x+12 yp+4 w440 vStatus c1E8449,
 
 Menu, Tray, Add
@@ -302,6 +307,7 @@ StartStopHelpers()
 SlotUsed("")                      ; start fresh: Clicker not paused by an equipped move
 SetRunKeys(ManaRun || ManaRunSide || SprintCarry)
 SetDashKey(DashKey)
+MoveKeys(true)
 SetSlotGuards()
 WatchReload()                     ; ScreenWatch reads the saved settings again
 watchSel := -1                    ; and its next "equipped slot" counts even if it's the same as before
@@ -426,9 +432,12 @@ $*w up::RunWUp()
 #If
 */
 
-; Presses: only in Roblox, only with a run feature on (switched by SetRunKeys from Apply)
+; Presses: caught everywhere (pass straight through, ~), acted on only in Roblox. They must exist everywhere: W's
+; release hotkey below blocks, and AutoHotkey would also swallow the W PRESS wherever no press hotkey exists
+; (that broke typing W outside Roblox).
 RunKeysDown:
-RunKeyDown(SubStr(A_ThisHotkey, 4))     ; "~$*w" -> "w"
+if WinActive("ahk_exe RobloxPlayerBeta.exe")
+    RunKeyDown(SubStr(A_ThisHotkey, 4))  ; "~$*w" -> "w"
 return
 
 ; Releases: caught everywhere (you may let go after tabbing out), only acted on if the run system is tracking the key
@@ -452,10 +461,8 @@ SetRunKeys(on) {
     if (!on && !made)
         return
     st := on ? "On" : "Off"
-    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
     for _, k in ["w", "a", "s", "d"]
         Hotkey, ~$*%k%, RunKeysDown, %st%
-    Hotkey, IfWinActive
     for _, k in ["a", "s", "d"]
         Hotkey, ~$*%k% up, RunKeysUp, %st%
     Hotkey, $*w up, RunKeysWUp, %st%
@@ -474,6 +481,7 @@ RunKeyDown(k) {
         if (wTaps >= 2 && !sprinting) {
             sprinting := true
             DebugBeep("low")            ; W W seen
+            MoveKeys()                  ; Block Run / Cast Run can work now
         }
         if (runActive)
             RunUpdateDir()
@@ -517,6 +525,7 @@ RunWUp() {
     }
     Send {Blind}{w up}                  ; normal W release
     sprinting := false
+    MoveKeys()
     ReleaseStrayArrows()
 }
 
@@ -527,6 +536,7 @@ RunStart(fromSprint) {
     Critical                            ; finish these presses before anything else (a key release, the 50 ms check) runs
     runActive := true, runArrow := ""
     DashKeys(true)
+    MoveKeys()
     Log("RUN START (" (fromSprint ? "from sprint" : "mana run") ")")
     if (fromSprint) {
         Send {w up}{w down}
@@ -576,6 +586,7 @@ RunEnd() {
             Send {%a% up}
     Send {w up}
     runActive := false, runArrow := "", sprinting := false
+    MoveKeys()
     DebugBeep("end")                    ; run over, W released
 }
 
@@ -775,6 +786,8 @@ SaveAll() {
     IniWrite, %ManaRun%, %iniFile%, General, manaRun
     IniWrite, %ManaRunSide%, %iniFile%, General, manaRunSide
     IniWrite, %SprintCarry%, %iniFile%, General, sprintCarry
+    IniWrite, %BlockRun%, %iniFile%, General, blockRun
+    IniWrite, %CastRun%, %iniFile%, General, castRun
     IniWrite, %DebugBeeps%, %iniFile%, General, debugBeeps
     IniWrite, %DashKey%, %iniFile%, General, dashKey
     IniWrite, %PbKey%, %iniFile%, General, pbKey
@@ -991,23 +1004,118 @@ GuardStop() {
 ; the move before would otherwise cast / backfire it). A plain hotkey switched on and off - no "#If <expression>",
 ; which makes Windows wait on the script for every click and can freeze input.
 BlockClicks() {
-    global BlockMs
+    global BlockMs, blockUntil
     if (BlockMs <= 0)
         return
-    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
-    Hotkey, *LButton, ClickBlocked, On
-    Hotkey, IfWinActive
+    blockUntil := A_TickCount + BlockMs
+    MoveKeys()
     SetTimer, ClickBlockEnd, % -BlockMs
 }
 
-ClickBlocked:
-Log("BLOCKED a left click (no-clicker move just equipped)")
+ClickBlockEnd:
+MoveKeys()
 return
 
-ClickBlockEnd:
-Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
-Hotkey, *LButton, Off
-Hotkey, IfWinActive
+; ===== Block Run / Cast Run (Settings tab) =====
+; Sprinting (W W, W held) or in a mana run, the game would drop the run when you block or cast. Instead:
+;   Block Run: your block key (the perfect block key) = W up, W down, W up, block key down, W down - super fast
+;   Cast Run:  left click with a spell in hand        = W up, W down, W up, click, W down
+; Plain hotkeys that MoveKeys() switches on only while they can apply (no "#If <expression>": those freeze input).
+Moving() {
+    global sprinting, held, runActive
+    return (sprinting && held["w"]) || runActive
+}
+
+SpellInHand() {
+    global
+    local list
+    static spells := ""
+    if !IsObject(spells) {
+        spells := {}, list := AllSpells()
+        Loop, Parse, list, `,
+            spells[Trim(A_LoopField)] := true
+    }
+    return eqSlot && spells.HasKey(Trim(Hot%eqSlot%))
+}
+
+; Switch the Block Run key and the left-click hotkey on / off to match what's going on right now
+MoveKeys(force := false) {
+    global BlockRun, CastRun, PbKey, brKey, blockUntil
+    static lastB := -1, lastL := -1
+    b := BlockRun && PbKey != "" && Moving()
+    l := (A_TickCount < blockUntil) || (CastRun && Moving() && SpellInHand())
+    if (force || brKey != PbKey) {                  ; block key changed in Settings: move the hotkey
+        Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+        if (brKey != "") {
+            Hotkey, $*%brKey%, Off, UseErrorLevel
+            Hotkey, ~$*%brKey% up, Off, UseErrorLevel
+        }
+        brKey := ""
+        if (PbKey != "") {
+            Hotkey, $*%PbKey%, BlockRunKey, Off UseErrorLevel
+            if !ErrorLevel {
+                Hotkey, ~$*%PbKey% up, BlockRunKeyUp, Off UseErrorLevel
+                brKey := PbKey
+            }
+        }
+        Hotkey, IfWinActive
+        lastB := -1
+    }
+    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+    if (b != lastB && brKey != "") {
+        Hotkey, $*%brKey%, % b ? "On" : "Off", UseErrorLevel
+        Hotkey, ~$*%brKey% up, % b ? "On" : "Off", UseErrorLevel
+        lastB := b
+    }
+    if (l != lastL) {
+        Hotkey, *LButton, LeftClickKey, % l ? "On" : "Off"
+        Hotkey, *LButton Up, LeftClickKeyUp, % l ? "On" : "Off"
+        lastL := l
+    }
+    Hotkey, IfWinActive
+}
+
+BlockRunKey:
+if (fHeld)                               ; holding the key repeats it: only the first press counts
+    return
+fHeld := true
+if (!Moving()) {                         ; the run ended a moment ago: just block
+    SendInput {Blind}{%brKey% down}
+    return
+}
+Critical
+Log("BLOCK RUN")
+Send {Blind}{w up}{w down}{w up}{%brKey% down}{w down}
+return
+
+BlockRunKeyUp:                           ; (~: the game gets your real release of the key)
+fHeld := false
+return
+
+; The left-click hotkey (only on while Cast Run can apply or the no-clicker click block is running)
+LeftClickKey:
+if (CastRun && Moving() && SpellInHand()) {
+    Critical
+    Log("CAST RUN (" Trim(Hot%eqSlot%) ")")
+    WatchClick()                         ; cooldown numbers: this click casts the spell
+    Send {Blind}{w up}{w down}{w up}
+    Click
+    Send {Blind}{w down}
+    return
+}
+if (A_TickCount < blockUntil) {
+    Log("BLOCKED a left click (no-clicker move just equipped)")
+    return
+}
+SendInput {Blind}{LButton down}           ; neither applies (it changed a moment ago): a normal click
+passDown := true
+return
+
+LeftClickKeyUp:
+if (passDown) {
+    SendInput {Blind}{LButton up}
+    passDown := false
+}
 return
 
 ; Is the move in this hotbar slot ("1".."=") on the "no clicker" list?
@@ -1074,6 +1182,8 @@ SlotUsed(slot, fromScreen := false) {
     Loop, 12
         if (slotKeys[A_Index] = slot)
             eqSlot := A_Index
+    if (eqSlot != old)
+        MoveKeys()                       ; a spell in hand or not: Cast Run
     if (eqSlot != old) {                 ; ScreenWatch (cooldown numbers) learns it right away too
         SetTitleMatchMode, 2
         DetectHiddenWindows, On

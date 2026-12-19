@@ -88,6 +88,8 @@ Do it again whenever your Roblox window size changes. If you keep Verto or Gate 
   - **Keep sprinting:** sprint with W W, hold A/D (sideways) or S (backwards), then let go of W.
   - **Switching direction during a run:** hold W (forward), S (backwards), or only A/D (sideways).
   - **Dashing during a run** goes the way you're holding. Set your dash key on the Settings tab (default Q).
+  - **Block Run:** while sprinting (W W) or in a mana run, your block key (the perfect block key, default F) blocks without losing the run.
+  - **Cast Run:** while sprinting or in a mana run, left-clicking with a spell in hand casts it without losing the run.
 - **Mana Overlay:** Ctrl+Alt+M to move or resize it over your mana bar, then Ctrl+Alt+M again to save. Ctrl+Alt+O opens the opacity slider.
 
 ## If something goes wrong
