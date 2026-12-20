@@ -581,14 +581,20 @@ Loop, Parse, steps, `,
         SlotUsed(slot)
     }
     else if RegExMatch(st, "i)^hold\s+(\S+)\s+(\d+)$", h) {   ; hold f 300 = hold F for 300 ms (block)
+        h1 := Format("{:L}", h1)          ; a capital F would be sent as Shift+F (Shift = shift lock in Roblox)
         Send {Blind}{%h1% down}
         Sleep, %h2%
         Send {Blind}{%h1% up}
     }
-    else if RegExMatch(st, "i)^(\S+)\s+(down|up)$", h)          ; f down / f up = press or let go (stays held between)
+    else if RegExMatch(st, "i)^(\S+)\s+(down|up)$", h) {        ; f down / f up = press or let go (stays held between)
+        h1 := Format("{:L}", h1)
         Send {Blind}{%h1% %h2%}
-    else if (StrLen(st) = 1)
+    }
+    else if (StrLen(st) = 1) {
+        if st is alpha
+            st := Format("{:L}", st)      ; F -> f: a capital letter is sent as Shift+letter, and Shift = shift lock in Roblox
         SendRaw, %st%             ; a single key typed directly (a quick tap)
+    }
     else if (GetKeyName(st) != "")
         Send {Blind}{%st%}        ; a key by name: space, shift, tab... (a quick tap)
 }
