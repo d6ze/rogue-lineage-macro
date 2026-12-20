@@ -158,7 +158,8 @@ RightClick() {
     Cast("snap")
 }
 
-; Verto: its own cooldown starts, and every move that isn't a spell is ready again (except Grapple)
+; Verto: its own cooldown starts, and every weapon move is ready again
+; (not spells, and not the moves in VertoKeeps(): Grapple, Dragon Sage, Oni - see CooldownData.ahk)
 VertoCast() {
     global cdEnd, cdTable, spellSet, VertoTrack
     if (!VertoTrack) {
@@ -169,9 +170,16 @@ VertoCast() {
         Log("Verto: still on cooldown (" Round((cdEnd["Verto"] - A_TickCount) / 1000, 1) " s left), ignored")
         return
     }
+    static keep := ""
+    if !IsObject(keep) {
+        keep := {}
+        v := VertoKeeps()
+        Loop, Parse, v, `,
+            keep[Trim(A_LoopField)] := true
+    }
     gone := [], kept := ""
     for n in cdEnd
-        if (n != "Verto" && n != "Grapple" && SubStr(n, 1, 1) != "~" && !spellSet.HasKey(n))    ; (~PB = perfect block: not a move)
+        if (n != "Verto" && !keep.HasKey(n) && SubStr(n, 1, 1) != "~" && !spellSet.HasKey(n))    ; (~PB = perfect block: not a move)
             gone.Push(n)
         else if (cdEnd[n] > A_TickCount)
             kept .= n " "

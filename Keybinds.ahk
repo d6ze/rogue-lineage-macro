@@ -10,6 +10,7 @@
 ; Needs AutoHotkey v1 (1.1.30 or newer).
 #NoEnv
 #SingleInstance Force
+#InstallMouseHook                ; knows your real mouse button even outside Roblox (the stuck-click safety net)
 #MaxHotkeysPerInterval 9999
 #KeyHistory 300                 ; remember the last 300 key events (tray icon > Open > View > Key history) for troubleshooting
 SendMode Input
@@ -19,13 +20,16 @@ SetWorkingDir %A_ScriptDir%
 iniFile    := A_ScriptDir "\Keybinds.ini"
 slotKeys   := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="]
 bindRows   := 8
-macroRows  := 4
+macCount   := 0                 ; macros in the current profile (MacName1.., MacKey1.., MacSteps1..), no limit
+macSel     := 0                 ; the one being edited on the Macros tab
 clickerPath := A_ScriptDir "\Clicker.ahk"
 watchPath   := A_ScriptDir "\ScreenWatch.ahk"   ; screen detection + cooldown numbers (own script: never slows down keys)
 manaPath    := FileExist(A_ScriptDir "\Mana Overlay\ManaOverlay.ahk") ? A_ScriptDir "\Mana Overlay\ManaOverlay.ahk" : A_ScriptDir "\ManaOverlay.ahk"
 
 IniRead, Enabled,     %iniFile%, General, enabled, 1
 IniRead, LaunchClick, %iniFile%, General, launchClicker, 1
+ComboAuto := 0, ComboSteps := ""    ; per profile (Macros tab), loaded with the profile
+comboOn := false, comboEndSeen := false, comboPos := 0, comboTick := 0
 IniRead, LaunchMana,  %iniFile%, General, launchMana, 1
 IniRead, ManaRun,     %iniFile%, General, manaRun, 1      ; backwards mana run (double-tap S)
 IniRead, ManaRunSide, %iniFile%, General, manaRunSide, 1  ; sideways mana run (double-tap A / D)
@@ -33,8 +37,10 @@ taps := {s: 0, a: 0, d: 0}, held := {w: false, a: false, s: false, d: false}   ;
 IniRead, SprintCarry, %iniFile%, General, sprintCarry, 1  ; keep sprinting sideways after letting go of W
 IniRead, BlockRun, %iniFile%, General, blockRun, 1        ; sprinting / running + perfect block key = block without losing the run
 IniRead, CastRun, %iniFile%, General, castRun, 1          ; sprinting / running + left-click cast with a spell = cast without losing the run
-blockUntil := 0, fHeld := false, passDown := false, brKey := ""     ; Block Run / Cast Run / click block state
-wTaps := 0, sprinting := false, runActive := false, runArrow := ""             ; running state (see "Running" below)
+IniRead, CastRunAfter, %iniFile%, General, castRunAfter, 500 ; Cast Run only steps in once the sprint is this many ms old (or in a run)
+IniRead, CastRunLock, %iniFile%, General, castRunLock, 1.5  ; seconds after a Cast Run that clicks on the same spell are dropped (0 = off)
+blockUntil := 0, fHeld := false, passDown := false, brKey := "", crHold := false, crDrop := false, crLockUntil := 0, crLockSlot := "", crLockStart := 0, crWUntil := 0, wDownTick := 0, sprintTick := 0, wUpTick := 0, kbSent := false, snapUntil := 0, snapSlot := ""     ; Block Run / Cast Run / click block state
+wTaps := 0, sprinting := false, runActive := false, runArrow := ""           ; running state (see "Running" below)
 IniRead, DebugBeeps, %iniFile%, General, debugBeeps, 0   ; sound feedback for testing the sprint/mana-run detection
 IniRead, DashKey,    %iniFile%, General, dashKey, q      ; your dash key (so dashes during a run go the right way)
 IniRead, PbKey,      %iniFile%, General, pbKey, f        ; perfect block key (ScreenWatch shows its cooldown)
@@ -71,30 +77,30 @@ Gui, Add, DropDownList, x+8 ym w220 vProfSel gProfChanged
 Gui, Add, Button, x+10 ym-1 w70 gProfNew, New
 Gui, Add, Button, x+6 w70 gProfRename, Rename
 Gui, Add, Button, x+6 w70 gProfDelete, Delete
-Gui, Add, Tab3, xm y+10 w640 h530 vTabs, Hotbar|Keybinds|Macros|Settings
+Gui, Add, Tab3, xm y+10 w640 h580 vTabs, Hotbar|Keybinds|Macros|Settings
 
 ; ----- Hotbar tab -----
 Gui, Tab, Hotbar
 Gui, Font, s9 c666666
-Gui, Add, Text, x30 y88 w600, Type what's in each slot. Keybinds and macros use these names, so if you move a move to another slot just change it here.`nCooldown / Snap = seconds, for the cooldown numbers (empty = none). They stay with the move name.
+Gui, Add, Text, x30 y88 w600 h48, Type what's in each slot. Keybinds and macros use these names, so if you move a move to another slot just change it here.`nCooldown / Snap = seconds, for the cooldown numbers (empty = none). They stay with the move name.
 Gui, Font, s8 c666666
-Gui, Add, Text, x80 y122 w130, Move
+Gui, Add, Text, x80 y142 w130, Move
 Gui, Add, Text, x+5 w50 Center, Cooldown
 Gui, Add, Text, x+5 w50 Center, Snap
-Gui, Add, Text, x380 y122 w130, Move
+Gui, Add, Text, x380 y142 w130, Move
 Gui, Add, Text, x+5 w50 Center, Cooldown
 Gui, Add, Text, x+5 w50 Center, Snap
 Gui, Font, s10 cDefault
 Loop, 12 {
     col := (A_Index <= 6) ? 0 : 1
     row := Mod(A_Index - 1, 6)
-    x := 40 + col * 300, y := 145 + row * 36
+    x := 40 + col * 300, y := 165 + row * 36
     Gui, Add, Text, x%x% y%y% w30 Right, % slotKeys[A_Index]
     Gui, Add, Edit, x+10 yp-3 w130 vHot%A_Index% gHotEdit
     Gui, Add, Edit, x+5 w50 vCdN%A_Index%
     Gui, Add, Edit, x+5 w50 vCdS%A_Index%
 }
-Gui, Add, Text, x40 y362 w440, Pause the Clicker while one of these is equipped (separate with commas):
+Gui, Add, Text, x40 y382 w440, Pause the Clicker while one of these is equipped (separate with commas):
 Gui, Add, Button, x+5 yp-4 w115 gNoClickAll, All spells
 Gui, Add, Edit, x40 y+4 w560 vNoClick
 Gui, Add, Text, x40 y+10 w440, Spells you snap (right-click starts their snap cooldown):
@@ -121,61 +127,88 @@ Gui, Font, s10 cDefault
 
 ; ----- Macros tab -----
 Gui, Tab, Macros
-Gui, Font, s9 bold
-Gui, Add, Text, x30 y88 w130, Name
-Gui, Add, Text, x+8 w90, Key
-Gui, Add, Text, x+8 w370, Steps (in order)
 Gui, Font, s10 norm
-Loop, %macroRows% {
-    Gui, Add, Edit, x30 y+8 w130 vMacName%A_Index%
-    Gui, Add, Hotkey, x+8 yp w90 vMacKey%A_Index%
-    Gui, Add, Edit, x+8 yp w370 vMacSteps%A_Index%
-}
+Gui, Add, ListView, x30 y88 w590 h120 vMacList gMacPick AltSubmit -Multi Grid NoSortHdr, Name|Key|Steps
+LV_ModifyCol(1, 120), LV_ModifyCol(2, 70), LV_ModifyCol(3, 380)
+Gui, Add, Button, x30 y+6 w90 gMacNew, + New
+Gui, Add, Button, x+8 yp w90 gMacDel, Delete
+Gui, Font, s9 bold
+Gui, Add, Text, x30 y+10 w130, Name
+Gui, Add, Text, x+8 w90, Key
+Gui, Add, Text, x+8 w350, Steps (in order)
+Gui, Font, s10 norm
+Gui, Add, Edit, x30 y+4 w130 vMEName gMacEdit Disabled
+Gui, Add, Hotkey, x+8 yp w90 vMEKey gMacEdit Disabled
+Gui, Add, Edit, x+8 yp w350 r2 vMESteps gMacEdit Disabled
 Gui, Font, s9 c444444
-Gui, Add, Text, x30 y+16 w590
+Gui, Add, Text, x30 y+10 w590
     , % "Steps are separated by commas:`n"
     . "   a move name from your Hotbar tab (e.g. Lethality) = press that slot`n"
     . "   wait 200 = pause 200 ms`n"
     . "   click 10 = click 10 times very fast`n"
     . "   spam 300 = keep clicking (about every 10 ms) for 300 ms, so the move still comes out if you were busy`n"
     . "   clicker on = turn on the Clicker (if it's running)`n"
+    . "   f = tap a key (one letter, or a name like space)     hold f 300 = hold F for 300 ms (block)`n"
+    . "   f down / f up = press F / let go of it (stays held in between, e.g. f down, wait 300, f up)`n"
     . "Leave the Key box empty to keep a macro but not bind it."
+Gui, Font, s10 cDefault
+Gui, Add, Checkbox, x30 y+14 vComboAuto, Clicker combo:
+Gui, Add, Edit, x+6 yp-3 w465 vComboSteps
+Gui, Font, s9 c444444
+Gui, Add, Text, x30 y+4 w590, Doing these moves in order (each within 3 s; ( ) = can be skipped) turns the Clicker on from the 2nd move and back off after the last. Grappling alone does nothing.
 Gui, Font, s10 cDefault
 
 ; ----- Settings tab (shared by all profiles) -----
 Gui, Tab, Settings
-Gui, Add, Checkbox, x40 y95 vEnabled Checked%Enabled%, Keybinds and macros on (they only work inside Roblox)
-Gui, Add, Checkbox, x40 y+14 vLaunchClick Checked%LaunchClick%, Also start the Clicker (Clicker.ahk in this folder)
-Gui, Add, Checkbox, x40 y+10 vLaunchMana Checked%LaunchMana%, Also start the Mana Overlay (Mana Overlay folder)
-Gui, Add, Checkbox, x40 y+10 vManaRun Checked%ManaRun%, Backwards mana run: double-tap S, keep holding S (holds W + Down arrow)
-Gui, Add, Checkbox, x40 y+10 vManaRunSide Checked%ManaRunSide%, Sideways mana run: double-tap A or D, keep holding (holds W, no camera turn)
-Gui, Add, Checkbox, x40 y+10 vSprintCarry Checked%SprintCarry%, Keep sprinting: W W, hold A/D/S, let go of W. Runs switch direction with W/A/S/D
-Gui, Add, Checkbox, x40 y+10 vBlockRun Checked%BlockRun%, Block Run (sprint + block key)
-Gui, Add, Checkbox, x+30 vCastRun Checked%CastRun%, Cast Run (sprint + left-click a spell)
-Gui, Add, Checkbox, x40 y+10 vDebugBeeps Checked%DebugBeeps%, Debug beeps: low = W W seen, high = sprint restarted or run started, long = released
-Gui, Add, Text, x40 y+12, Dash key (so a dash during a run goes the direction you hold):
+; ----- General -----
+Gui, Font, s9 bold c1F4E79
+Gui, Add, Text, x30 y90 w590, General
+Gui, Font, s10 norm cDefault
+Gui, Add, Checkbox, x40 y+6 vEnabled Checked%Enabled%, Keybinds and macros on
+Gui, Add, Checkbox, x+24 vLaunchClick Checked%LaunchClick%, Start the Clicker
+Gui, Add, Checkbox, x+24 vLaunchMana Checked%LaunchMana%, Start the Mana Overlay
+; ----- Movement -----
+Gui, Font, s9 bold c1F4E79
+Gui, Add, Text, x30 y+16 w590, Movement
+Gui, Font, s10 norm cDefault
+Gui, Add, Checkbox, x40 y+6 w270 vManaRun Checked%ManaRun%, Backwards mana run (S S, hold S)
+Gui, Add, Checkbox, x+10 vManaRunSide Checked%ManaRunSide%, Sideways mana run (A A / D D, hold)
+Gui, Add, Checkbox, x40 y+8 vSprintCarry Checked%SprintCarry%, Keep sprinting: W W, hold A/D/S, let go of W (runs switch with W/A/S/D)
+Gui, Add, Checkbox, x40 y+8 w270 vBlockRun Checked%BlockRun%, Block Run (sprint + block key)
+Gui, Add, Checkbox, x+10 vCastRun Checked%CastRun%, Cast Run (sprint + left-click a spell)
+Gui, Add, Text, x40 y+10, Dash key (a dash during a run goes the way you hold):
 Gui, Add, Hotkey, x+8 yp-3 w80 vDashKey, %DashKey%
-Gui, Add, Checkbox, x40 y+10 vPbTrack Checked%PbTrack%, Perfect block cooldown (shows left of the hotbar). Key:
+; ----- Screen & cooldowns -----
+Gui, Font, s9 bold c1F4E79
+Gui, Add, Text, x30 y+16 w590, Screen && cooldowns
+Gui, Font, s10 norm cDefault
+Gui, Add, Checkbox, x40 y+6 vScreenDetect Checked%ScreenDetect%, Screen detection: inventory open pauses the Clicker, and it sees which slot is equipped
+Gui, Add, Checkbox, x40 y+8 vCdShow Checked%CdShow%, Cooldown numbers over the hotbar (cooldowns are set on the Hotbar tab)
+Gui, Add, Button, x40 y+8 w150 gCalibrate, Calibrate screen...
+Gui, Add, Text, x+10 yp+5 w420 vScrStatus c444444, (shows what it sees while you're in Roblox)
+Gui, Add, Checkbox, x40 y+12 vPbTrack Checked%PbTrack%, Perfect block cooldown (left of the hotbar). Key:
 Gui, Add, Hotkey, x+8 yp-3 w60 vPbKey, %PbKey%
 Gui, Add, Edit, x+8 w40 vPbCd, %PbCd%
 Gui, Add, Text, x+4 yp+3, seconds
-Gui, Add, Checkbox, x40 y+14 vScreenDetect Checked%ScreenDetect%, Screen detection: pause the Clicker while your inventory is open, and see which slot is equipped
-Gui, Add, Checkbox, x40 y+8 vCdShow Checked%CdShow%, Cooldown numbers over the hotbar (needs screen detection; cooldowns are on the Hotbar tab)
-Gui, Add, Button, x40 y+8 w150 gCalibrate, Calibrate screen...
-Gui, Add, Text, x+10 yp+5 w420 vScrStatus c444444, (shows what it sees while you're in Roblox)
-Gui, Add, Checkbox, x40 y+12 vVertoTrack Checked%VertoTrack%, Verto (right-click): its cooldown, and it resets your moves except Grapple
+Gui, Add, Checkbox, x40 y+10 vVertoTrack Checked%VertoTrack%, Verto: its cooldown, and it resets your weapon moves
 Gui, Add, Button, x40 y+6 w190 gVertoSpot, Set Verto's inventory spot...
 Gui, Add, Button, x+8 w190 gGateSpot, Set Gate's inventory spot...
 Gui, Font, s9 c444444
 Gui, Add, Text, x+10 yp+5 w190, (only if you keep it in your inventory)
-Gui, Add, Text, x40 y+16 w560
-    , % "Chat: / or [ pauses all keybinds and macros. ] Enter or Esc turns them back on. Settings here are shared by all profiles.`n"
-    . "Closing this window keeps everything running (double-click the tray icon to reopen). Exit from the tray menu closes it all."
+Gui, Font, s10 cDefault
+; ----- Other -----
+Gui, Font, s9 bold c1F4E79
+Gui, Add, Text, x30 y+16 w590, Other
+Gui, Font, s10 norm cDefault
+Gui, Add, Checkbox, x40 y+6 vDebugBeeps Checked%DebugBeeps%, Debug beeps (low = W W seen, high = sprint restarted / run started, long = released)
+Gui, Font, s9 c444444
+Gui, Add, Text, x30 y+14 w590, These settings are shared by all profiles. Chat (/ or [) pauses keybinds and macros`; ] Enter or Esc turns them back on.
 Gui, Font, s10 cDefault
 
 Gui, Tab
-Gui, Add, Button, xm y588 w160 Default gApply, Save && apply
-Gui, Add, Text, x+12 yp+4 w440 vStatus c1E8449,
+Gui, Add, Button, xm y638 w160 Default gApply, Save && apply
+Gui, Add, Text, x+12 yp+4 w330 vStatus c1E8449,
+Gui, Add, Button, x+8 yp-4 w100 gUpdateNow, Update
 
 Menu, Tray, Add
 Menu, Tray, Add, Open keybinds window, ShowWindow
@@ -184,7 +217,11 @@ Menu, Tray, Default, Open keybinds window
 active := [], bindOf := {}, macroOf := {}
 clickerPID := 0, manaPID := 0, watchPID := 0
 slotKeyTick := 0, watchSel := -1
-GroupAdd, RobloxWin, ahk_exe RobloxPlayerBeta.exe   ; same as the Roblox check, under another name (for the guarded slot keys)
+GroupAdd, RobloxWin, ahk_exe RobloxPlayerBeta.exe
+Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+Hotkey, ~*RButton, SnapRClick         ; right click with a spell = a snap: the next left click (cancel) stays a plain click
+Hotkey, IfWinActive
+SetTimer, LeftStuckWatch, 250         ; safety net: left click stuck down outside Roblox
 FillProfileList()
 LoadProfile(curProf)
 Gui, Show, AutoSize, Roblox Keybinds
@@ -201,6 +238,166 @@ GuiClose:
 Gui, Hide
 TrayTip, Roblox Keybinds, Still running. Double-click the tray icon to open the window again.,, 1
 return
+
+; ================= Macros tab: list + editor =================
+; Fill the list from MacName/MacKey/MacSteps and select one (0 = none)
+MacFill(sel) {
+    global
+    Gui, ListView, MacList
+    LV_Delete()
+    Loop, %macCount%
+        LV_Add("", MacName%A_Index%, MacKey%A_Index%, MacSteps%A_Index%)
+    MacSelect(sel)
+}
+
+MacSelect(i) {
+    global
+    macSel := i
+    Gui, ListView, MacList
+    if (i) {
+        LV_Modify(0, "-Select")
+        LV_Modify(i, "Select Focus Vis")
+    }
+    GuiControl,, MEName, % i ? MacName%i% : ""
+    GuiControl,, MEKey, % i ? MacKey%i% : ""
+    GuiControl,, MESteps, % i ? MacSteps%i% : ""
+    for _, c in ["MEName", "MEKey", "MESteps"]
+        GuiControl, % i ? "Enable" : "Disable", %c%
+}
+
+MacPick:
+if (A_GuiEvent = "Normal" || A_GuiEvent = "I") {
+    r := LV_GetNext()
+    if (r && r != macSel)
+        MacSelect(r)
+}
+return
+
+MacEdit:                                   ; typing in the editor updates that macro right away (Save && apply binds it)
+if (!macSel)
+    return
+GuiControlGet, v,, %A_GuiControl%
+f := {MEName: "MacName", MEKey: "MacKey", MESteps: "MacSteps"}[A_GuiControl]
+%f%%macSel% := v
+Gui, ListView, MacList
+LV_Modify(macSel, "", MacName%macSel%, MacKey%macSel%, MacSteps%macSel%)
+return
+
+MacNew:
+macCount++
+MacName%macCount% := "Macro " macCount, MacKey%macCount% := "", MacSteps%macCount% := ""
+MacFill(macCount)
+GuiControl, Focus, MEName
+return
+
+MacDel:
+if (!macSel)
+    return
+nm := MacName%macSel%
+MsgBox, 0x24, Delete macro, Delete "%nm%"?
+IfMsgBox, No
+    return
+i := macSel
+while (i < macCount) {                     ; move the ones after it up
+    j := i + 1
+    MacName%i% := MacName%j%, MacKey%i% := MacKey%j%, MacSteps%i% := MacSteps%j%
+    i++
+}
+MacName%macCount% := "", MacKey%macCount% := "", MacSteps%macCount% := ""
+macCount--
+MacFill(Min(macSel, macCount))
+return
+
+; ================= Update from GitHub =================
+; Downloads the newest version from GitHub and copies the scripts over these ones. Your .ini files (profiles,
+; calibration, settings) and logs are never touched. No Git or GitHub account needed (the repo is public).
+UpdateNow:
+updRepo := "d6ze/rogue-lineage-macro"
+if InStr(FileExist(A_ScriptDir "\.git"), "D") {
+    MsgBox, 0x34, Update, This folder is a Git clone (the copy you make changes in).`nUpdating would overwrite your files with the version on GitHub`, including changes you haven't pushed.`n`nUse git pull instead. Update anyway?
+    IfMsgBox, No
+        return
+}
+GuiControl,, Status, Checking GitHub...
+updSha := LatestSha(updRepo)
+if (updSha = "") {
+    GuiControl,, Status,
+    MsgBox, 0x30, Update, Couldn't reach GitHub. Check your internet and try again.
+    return
+}
+IniRead, haveSha, %iniFile%, General, updateSha, %A_Space%
+if (updSha = haveSha) {
+    GuiControl,, Status, Already up to date.
+    return
+}
+GuiControl,, Status,
+MsgBox, 0x24, Update, There's a new version on GitHub. Download it and restart?`n`nYour profiles`, settings and calibration are kept.
+IfMsgBox, No
+    return
+GuiControl,, Status, Downloading...
+updZip := A_Temp "\rlm_update.zip", updDir := A_Temp "\rlm_update"
+FileDelete, %updZip%
+FileRemoveDir, %updDir%, 1
+UrlDownloadToFile, https://github.com/%updRepo%/archive/%updSha%.zip, %updZip%
+if (ErrorLevel || !FileExist(updZip)) {
+    GuiControl,, Status,
+    MsgBox, 0x10, Update, The download failed. Nothing was changed.
+    return
+}
+GuiControl,, Status, Unpacking...
+RunWait, powershell -NoProfile -ExecutionPolicy Bypass -Command "Expand-Archive -LiteralPath '%updZip%' -DestinationPath '%updDir%' -Force",, Hide
+updSrc := ""
+Loop, Files, %updDir%\*, D
+    updSrc := A_LoopFileFullPath
+if (updSrc = "" || !FileExist(updSrc "\Keybinds.ahk")) {
+    GuiControl,, Status,
+    MsgBox, 0x10, Update, The download didn't look right (no Keybinds.ahk in it). Nothing was changed.
+    return
+}
+updN := 0, updBad := ""
+Loop, Files, %updSrc%\*, FR
+{
+    rel := SubStr(A_LoopFileFullPath, StrLen(updSrc) + 2)
+    if (A_LoopFileExt = "ini" || RegExMatch(rel, "i)_log\.txt$") || rel = ".gitignore")
+        continue                                   ; never touch settings or logs
+    dest := A_ScriptDir "\" rel
+    SplitPath, dest,, destDir
+    FileCreateDir, %destDir%
+    FileCopy, %A_LoopFileFullPath%, %dest%, 1
+    if (ErrorLevel)
+        updBad .= "`n" rel
+    else
+        updN++
+}
+FileDelete, %updZip%
+FileRemoveDir, %updDir%, 1
+if (updBad != "") {
+    GuiControl,, Status,
+    MsgBox, 0x30, Update, Updated %updN% files`, but these couldn't be replaced:%updBad%`n`nClose anything that has them open and press Update again.
+    return
+}
+IniWrite, %updSha%, %iniFile%, General, updateSha
+Gui, Submit, NoHide
+SaveAll()                                          ; keep anything you changed in this window
+MsgBox, 0x40, Update, Updated (%updN% files). Restarting with the new version...
+Reload                                             ; closes the helpers too; the new Keybinds starts the new ones
+return
+
+; The newest commit on GitHub ("" if GitHub can't be reached)
+LatestSha(repo) {
+    try {
+        h := ComObjCreate("WinHttp.WinHttpRequest.5.1")
+        h.Open("GET", "https://api.github.com/repos/" repo "/commits/main", false)
+        h.SetRequestHeader("User-Agent", "rogue-lineage-macro")
+        h.SetRequestHeader("Accept", "application/vnd.github.sha")
+        h.Send()
+        if (h.Status != 200)
+            return ""
+        sha := Trim(h.ResponseText, " `r`n")
+        return RegExMatch(sha, "^[0-9a-f]{40}$") ? sha : ""
+    } catch
+        return ""
+}
 
 ; ================= Profiles =================
 ProfChanged:
@@ -277,7 +474,7 @@ if (Enabled) {
             continue
         bindOf["$" k] := m
     }
-    Loop, %macroRows% {
+    Loop, %macCount% {
         k := MacKey%A_Index%
         if (k = "" || Trim(MacSteps%A_Index%) = "")
             continue
@@ -289,13 +486,14 @@ if (Enabled) {
 Hotkey, IfWinActive
 
 ; Check macro steps for names that aren't on the hotbar
-Loop, %macroRows% {
+Loop, %macCount% {
     name := MacName%A_Index% != "" ? MacName%A_Index% : "Macro " A_Index
     stepsText := MacSteps%A_Index%
     Loop, Parse, stepsText, `,
     {
         st := Trim(A_LoopField)
-        if (st = "" || RegExMatch(st, "i)^(wait|click|spam)\s*\d+$") || st = "clicker on" || StrLen(st) = 1)
+        if (st = "" || RegExMatch(st, "i)^(wait|click|spam)\s*\d+$") || st = "clicker on" || StrLen(st) = 1
+            || RegExMatch(st, "i)^hold\s+\S+\s+\d+$|^\S+\s+(down|up)$") || (SlotFor(st) = "" && GetKeyName(st) != ""))
             continue
         if (SlotFor(st) = "")
             problems .= name ": """ st """ isn't on your Hotbar tab`n"
@@ -382,8 +580,17 @@ Loop, Parse, steps, `,
         SendRaw, %slot%
         SlotUsed(slot)
     }
+    else if RegExMatch(st, "i)^hold\s+(\S+)\s+(\d+)$", h) {   ; hold f 300 = hold F for 300 ms (block)
+        Send {Blind}{%h1% down}
+        Sleep, %h2%
+        Send {Blind}{%h1% up}
+    }
+    else if RegExMatch(st, "i)^(\S+)\s+(down|up)$", h)          ; f down / f up = press or let go (stays held between)
+        Send {Blind}{%h1% %h2%}
     else if (StrLen(st) = 1)
-        SendRaw, %st%             ; a single key typed directly
+        SendRaw, %st%             ; a single key typed directly (a quick tap)
+    else if (GetKeyName(st) != "")
+        Send {Blind}{%st%}        ; a key by name: space, shift, tab... (a quick tap)
 }
 Log("MACRO " A_ThisHotkey " done")
 return
@@ -450,10 +657,24 @@ return
 ; No ~ on W's release: the script decides whether the game gets it (it doesn't while a run is going).
 ; Not tracking W right now = hand the release straight back to the game.
 RunKeysWUp:
+if (!runActive && A_TickCount < crWUntil) {
+    ; a Cast Run just started the sprint: your own 2nd W tap would let go of W and end it - hold the release back
+    Log("w up held back (Cast Run just started the sprint)")
+    SetTimer, CastRunWRelease, % -(crWUntil - A_TickCount + 10)
+    return
+}
 if (held["w"] || runActive)
     RunWUp()
 else
     Send {Blind}{w up}
+return
+
+; End of the hold-back: if you really let go of W, release it now
+CastRunWRelease:
+if (!runActive && !GetKeyState("w", "P") && held["w"]) {
+    Log("w really let go after the Cast Run")
+    RunWUp()
+}
 return
 
 SetRunKeys(on) {
@@ -476,10 +697,13 @@ RunKeyDown(k) {
     held[k] := true
     Log(k " down" (runActive ? " (run on, arrow " runArrow ")" : ""))
     if (k = "w") {
+        wDownTick := A_TickCount
+        MoveKeys()                      ; Cast Run: holding W counts now
         wTaps := wTaps + 1
         SetTimer, RunResetW, -350       ; W W within 350 ms = sprint
         if (wTaps >= 2 && !sprinting) {
             sprinting := true
+            sprintTick := A_TickCount
             DebugBeep("low")            ; W W seen
             MoveKeys()                  ; Block Run / Cast Run can work now
         }
@@ -513,12 +737,21 @@ RunKeyUp(k) {
 RunWUp() {
     global
     held["w"] := false
-    Log("w up: " (runActive ? "run on, kept W held" : (SprintCarry && sprinting && (held["a"] || held["s"] || held["d"])) ? "keep sprinting" : "passed to game"))
+    wUpTick := A_TickCount               ; (Cast Run: a click right after this is in the gap of your W W)
+    MoveKeys()
+    carry := SprintCarry && sprinting && (held["a"] || held["s"] || held["d"])
+    if (carry && !runActive && SpellInHand()) {
+        ; a spell in hand: you're casting, not running. Keep sprinting would restart the sprint (W up, W down x2 +
+        ; Up arrow) right in the middle of the cast and break it - so it doesn't kick in with a spell equipped.
+        carry := false
+        Log("w up: keep sprinting skipped (" Trim(Hot%eqSlot%) " in hand)")
+    } else
+        Log("w up: " (runActive ? "run on, kept W held" : carry ? "keep sprinting" : "passed to game"))
     if (runActive) {                    ; run going: the game doesn't get the release, the run keeps W held
         RunUpdateDir()
         return
     }
-    if (SprintCarry && sprinting && (held["a"] || held["s"] || held["d"])) {
+    if (carry) {
         RunStart(true)                  ; keep sprinting in the direction you're holding
         RunUpdateDir()
         return
@@ -764,14 +997,40 @@ LoadProfile(prof) {
         v := IniGet("P " prof " Bind" A_Index, "move", Val(d.bmove[A_Index], "(none)"))
         BindSel%A_Index% := v
     }
-    Loop, %macroRows% {
-        v := IniGet("P " prof " Macro" A_Index, "name", Val(d.mname[A_Index]))
-        GuiControl,, MacName%A_Index%, %v%
-        v := IniGet("P " prof " Macro" A_Index, "key", Val(d.mkey[A_Index]))
-        GuiControl,, MacKey%A_Index%, %v%
-        v := IniGet("P " prof " Macro" A_Index, "steps", Val(d.msteps[A_Index]))
-        GuiControl,, MacSteps%A_Index%, %v%
+    ; macros: as many as saved ("count"); older saves had fixed rows, so then keep up to the last filled one
+    IniRead, n, %iniFile%, P %prof% Macros, count, %A_Space%
+    if (n = "") {
+        n := 0
+        Loop, 50 {
+            i := A_Index
+            nm := IniGet("P " prof " Macro" i, "name", Val(d.mname[i]))
+            ks := IniGet("P " prof " Macro" i, "key", Val(d.mkey[i]))
+            st := IniGet("P " prof " Macro" i, "steps", Val(d.msteps[i]))
+            if (nm != "" || ks != "" || st != "")
+                n := i
+        }
     }
+    macCount := 0
+    Loop, %n% {
+        i := A_Index
+        nm := IniGet("P " prof " Macro" i, "name", Val(d.mname[i]))
+        ks := IniGet("P " prof " Macro" i, "key", Val(d.mkey[i]))
+        st := IniGet("P " prof " Macro" i, "steps", Val(d.msteps[i]))
+        if (nm = "" && ks = "" && st = "")
+            continue                                 ; drop empty old rows
+        macCount++
+        MacName%macCount% := nm, MacKey%macCount% := ks, MacSteps%macCount% := st
+    }
+    MacFill(macCount ? 1 : 0)
+    ; Clicker combo (per profile; older saves had one shared combo in [General])
+    IniRead, gAuto, %iniFile%, General, comboAuto, 1
+    IniRead, gSteps, %iniFile%, General, comboSteps, Grapple > (Snarvindur) > Owl Slash > Shadowrush
+    v := IniGet("P " prof " Combo", "on", gAuto)
+    GuiControl,, ComboAuto, %v%
+    ComboAuto := v
+    v := IniGet("P " prof " Combo", "steps", gSteps)
+    GuiControl,, ComboSteps, %v%
+    ComboSteps := v
     RefreshMoveLists(true)
     ChooseProfile(prof)
 }
@@ -788,6 +1047,8 @@ SaveAll() {
     IniWrite, %SprintCarry%, %iniFile%, General, sprintCarry
     IniWrite, %BlockRun%, %iniFile%, General, blockRun
     IniWrite, %CastRun%, %iniFile%, General, castRun
+    IniWrite, %CastRunLock%, %iniFile%, General, castRunLock
+    IniWrite, %CastRunAfter%, %iniFile%, General, castRunAfter
     IniWrite, %DebugBeeps%, %iniFile%, General, debugBeeps
     IniWrite, %DashKey%, %iniFile%, General, dashKey
     IniWrite, %PbKey%, %iniFile%, General, pbKey
@@ -812,20 +1073,32 @@ SaveAll() {
         IniWrite, % BindKey%A_Index%, %iniFile%, %p% Bind%A_Index%, key
         IniWrite, % BindMove%A_Index%, %iniFile%, %p% Bind%A_Index%, move
     }
-    Loop, %macroRows% {
+    IniRead, oldN, %iniFile%, %p% Macros, count, 50
+    IniWrite, %macCount%, %iniFile%, %p% Macros, count
+    IniWrite, %ComboAuto%, %iniFile%, %p% Combo, on
+    IniWrite, %ComboSteps%, %iniFile%, %p% Combo, steps
+    Loop, %macCount% {
         IniWrite, % MacName%A_Index%, %iniFile%, %p% Macro%A_Index%, name
         IniWrite, % MacKey%A_Index%, %iniFile%, %p% Macro%A_Index%, key
         IniWrite, % MacSteps%A_Index%, %iniFile%, %p% Macro%A_Index%, steps
     }
+    i := macCount
+    while (i < oldN || i < 4) {                    ; deleted macros: remove their old sections
+        i++
+        IniDelete, %iniFile%, %p% Macro%i%
+    }
 }
 
 DeleteProfileData(prof) {
-    global iniFile, bindRows, macroRows
+    global iniFile, bindRows
     IniDelete, %iniFile%, P %prof% Hotbar
     Loop, %bindRows%
         IniDelete, %iniFile%, P %prof% Bind%A_Index%
-    Loop, %macroRows%
+    IniRead, n, %iniFile%, P %prof% Macros, count, 50
+    Loop, % Max(n, 4)
         IniDelete, %iniFile%, P %prof% Macro%A_Index%
+    IniDelete, %iniFile%, P %prof% Macros
+    IniDelete, %iniFile%, P %prof% Combo
 }
 
 FillProfileList() {
@@ -1040,10 +1313,11 @@ SpellInHand() {
 
 ; Switch the Block Run key and the left-click hotkey on / off to match what's going on right now
 MoveKeys(force := false) {
-    global BlockRun, CastRun, PbKey, brKey, blockUntil
+    global BlockRun, CastRun, PbKey, brKey, blockUntil, crLockUntil, runActive, sprinting, sprintTick, CastRunAfter
     static lastB := -1, lastL := -1
     b := BlockRun && PbKey != "" && Moving()
-    l := (A_TickCount < blockUntil) || (CastRun && Moving() && SpellInHand())
+    ; the click hotkey is only on when Cast Run would act: a fresh sprint's click reaches the game untouched
+    l := (A_TickCount < blockUntil) || (A_TickCount < crLockUntil) || (CastRun && SpellInHand())
     if (force || brKey != PbKey) {                  ; block key changed in Settings: move the hotkey
         Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
         if (brKey != "") {
@@ -1083,10 +1357,64 @@ if (!Moving()) {                         ; the run ended a moment ago: just bloc
     SendInput {Blind}{%brKey% down}
     return
 }
-Critical
-Log("BLOCK RUN")
-Send {Blind}{w up}{w down}{w up}{%brKey% down}{w down}
+Log("BLOCK RUN" (runActive ? " (run, arrow " (runArrow = "" ? "none" : runArrow) ")" : ""))
+RunTrick("block")
 return
+
+; Block / cast without losing the sprint or run - in any direction.
+; W up, W down, W up, (block key down / click), W down = the game sees W W again and keeps you sprinting.
+; In a mana run (backwards / sideways) the direction arrow is let go first and put back after, like a run restart,
+; or the run would come out of it going forward.
+RunTrick(kind) {
+    global runActive, runArrow, brKey, held, crHold
+    Critical
+    if (kind = "block") {
+        if (runActive && runArrow != "")
+            Send {%runArrow% up}
+        Send {Blind}{w up}{w down}{w up}
+        Send {Blind}{%brKey% down}
+        Send {Blind}{w down}
+    } else {
+        ; the Assist Tool's timing: W up, W down, 1 ms, W up, 1 ms, click DOWN, 10 ms, W down
+        ; (the click is let go when you let go of the mouse button)
+        Send {Blind}{w up}{w down}
+        Spin(1)
+        Send {Blind}{w up}
+        Spin(1)
+        Send {Blind}{LButton down}
+        crHold := true
+        Spin(10)
+        Send {Blind}{w down}
+        if (!GetKeyState("LButton", "P")) {   ; you already let go of the mouse (during the wait)
+            Spin(10)
+            Send {Blind}{LButton up}
+            crHold := false
+        }
+        if (runActive) {
+            ; in a run, like the Assist Tool: the arrow is NOT let go first. After the cast: not holding W = a 10 ms Up tap;
+            ; running backwards = Down let go, 15 ms, pressed again
+            if (!held["w"]) {
+                Send {Up down}
+                Spin(10)
+                Send {Up up}
+                if (runArrow = "Up")
+                    runArrow := ""
+            }
+            if (runArrow = "Down") {
+                Send {Down up}
+                Sleep 15
+                Send {Down down}
+            }
+        }
+        return
+    }
+    if (runActive) {
+        Sleep 10
+        Send {Up}                        ; same as starting a run
+        runArrow := ""
+        RunUpdateDir()                   ; back to the direction you're holding (Down for S, Up for W, none sideways)
+    }
+}
 
 BlockRunKeyUp:                           ; (~: the game gets your real release of the key)
 fHeld := false
@@ -1094,29 +1422,141 @@ return
 
 ; The left-click hotkey (only on while Cast Run can apply or the no-clicker click block is running)
 LeftClickKey:
-if (CastRun && Moving() && SpellInHand()) {
-    Critical
-    Log("CAST RUN (" Trim(Hot%eqSlot%) ")")
-    WatchClick()                         ; cooldown numbers: this click casts the spell
-    Send {Blind}{w up}{w down}{w up}
-    Click
-    Send {Blind}{w down}
-    return
+; This hotkey keeps your click from the game and the Clicker. Tell the Clicker you're holding the button anyway,
+; so it can start clicking the moment you switch to a clicker move while still holding (Snarvindur -> Owl Slash).
+; (Only your real button: GetKeyState P ignores the Clicker's own clicks.)
+if (GetKeyState("LButton", "P")) {
+    kbSent := true
+    TellClickerHeld(1)
 }
-if (A_TickCount < blockUntil) {
+if (A_TickCount < blockUntil) {          ; first: a no-clicker move was just equipped (no Snarvindur M1, not even a Cast Run)
     Log("BLOCKED a left click (no-clicker move just equipped)")
     return
 }
-SendInput {Blind}{LButton down}           ; neither applies (it changed a moment ago): a normal click
+if (A_TickCount < snapUntil && eqSlot = snapSlot) {
+    ; you right-clicked (snapped) this spell: this left click cancels the snap - a plain click, no Cast Run
+    snapUntil := 0
+    Log("left click after snapping " Trim(Hot%eqSlot%) ": plain click (cancel), no Cast Run")
+    SendInput {Blind}{LButton down}
+    passDown := true
+    return
+}
+if (A_TickCount < crLockUntil && eqSlot = crLockSlot) {
+    ; like the Assist Tool: a 2nd click on the same spell right after a Cast Run would cast again and end the run
+    Log("dropped a click on " Trim(Hot%eqSlot%) " (" (A_TickCount - crLockStart) " ms after the Cast Run)")
+    crDrop := true
+    return
+}
+; Cast Run = exactly the Rogue Lineage Assist Tool's: a click with a spell in hand while you hold W (or a run is on)
+; gets W up, W down, 1 ms, W up, 1 ms, click down, 10 ms, W down. No sprint detection, no waiting - it doesn't
+; matter how long you've been sprinting. Not holding W = a plain click.
+; (also a click in the gap of your W W: you let go of W less than 150 ms ago - you're mid double-tap)
+crGap := !held["w"] && !runActive && (A_TickCount - wUpTick < 150)
+if (CastRun && SpellInHand() && (runActive || held["w"] || crGap)) {
+    Log("CAST RUN (" Trim(Hot%eqSlot%) ")" (runActive ? " (run, arrow " (runArrow = "" ? "none" : runArrow) ")" : crGap ? " (between your W taps)" : sprinting ? " (sprinting " (A_TickCount - sprintTick) " ms)" : " (holding W)"))
+    if (crGap)
+        SetTimer, CastRunWCheck, -300    ; the trick leaves W down in the game: if you don't press W again, let go of it
+    WatchClick()                         ; cooldown numbers: this click casts the spell
+    crLockStart := A_TickCount, crLockUntil := A_TickCount + CastRunLock * 1000, crLockSlot := eqSlot
+    if (GetKeyState("g", "P")) {
+        ; like the Assist Tool: still holding G (charging mana) blocks the cast - let go of G for you
+        ; (your G is ignored until you really let go of it)
+        Log("  you're holding G (mana charge): letting go of it")
+        Send {Blind}{g up}
+        GCut(true)
+    }
+    RunTrick("cast")
+    MoveKeys()
+    return
+}
+SendInput {Blind}{LButton down}           ; nothing applies: a normal click
 passDown := true
+if (GetKeyState("LButton", "P"))
+    Log("left click: normal")
 return
 
 LeftClickKeyUp:
-if (passDown) {
-    SendInput {Blind}{LButton up}
-    passDown := false
+if (kbSent) {
+    kbSent := false
+    TellClickerHeld(0)
+}
+; ALWAYS let go of the button: the press may have gone straight to the game before this hotkey was on
+; (you pressed with a dagger, then switched to a spell while holding). Swallowing that release left
+; left click stuck down in Windows - you'd notice when you tabbed out. A release with nothing held does nothing.
+if (passDown || crHold)
+    Log("left click let go" (crHold ? " (after Cast Run)" : ""))
+crDrop := false, crHold := false, passDown := false
+SendInput {Blind}{LButton up}
+return
+
+; While Cast Run has let go of G for you: your held G's key repeats don't reach the game, until you let go
+GCut(on) {
+    static made := false
+    if (!made) {
+        Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+        Hotkey, $*g, GCutDown, Off
+        Hotkey, ~$*g up, GCutUp, Off
+        Hotkey, IfWinActive
+        made := true
+    }
+    Hotkey, IfWinActive, ahk_exe RobloxPlayerBeta.exe
+    Hotkey, $*g, % on ? "On" : "Off"
+    Hotkey, ~$*g up, % on ? "On" : "Off"
+    Hotkey, IfWinActive
+}
+
+GCutDown:                                ; a key repeat of the G you're still holding: swallow it
+return
+
+GCutUp:
+GCut(false)
+return
+
+CastRunWCheck:
+if (!runActive && !held["w"] && !GetKeyState("w", "P")) {
+    Send {Blind}{w up}
+    Log("Cast Run: you didn't press W again - let go of it")
 }
 return
+
+MoveKeysLater:
+MoveKeys()
+return
+
+SnapRClick:
+if (SpellInHand()) {
+    snapUntil := A_TickCount + 3000, snapSlot := eqSlot
+    Log("right click (snap) with " Trim(Hot%eqSlot%))
+}
+return
+
+; Outside Roblox, Windows says left click is down but your finger isn't on it: let go of it
+LeftStuckWatch:
+if (!WinActive("ahk_exe RobloxPlayerBeta.exe") && DllCall("GetAsyncKeyState", "Int", 1, "Short") < 0 && !GetKeyState("LButton", "P")) {
+    Send {Blind}{LButton up}
+    Log("!! left click was stuck down outside Roblox (you weren't holding it): let go of it"
+        . " [passDown " passDown ", crHold " crHold ", kbSent " kbSent "]")
+}
+return
+
+TellClickerHeld(on) {
+    SetTitleMatchMode, 2
+    DetectHiddenWindows, On
+    PostMessage, 0x5565, %on%,,, Clicker.ahk ahk_class AutoHotkey
+}
+
+; Wait an exact number of ms (Sleep only goes in ~15 ms steps)
+Spin(ms) {
+    static f := 0
+    if (!f)
+        DllCall("QueryPerformanceFrequency", "Int64*", f)
+    DllCall("QueryPerformanceCounter", "Int64*", t0)
+    Loop {
+        DllCall("QueryPerformanceCounter", "Int64*", t)
+        if ((t - t0) * 1000 / f >= ms)
+            break
+    }
+}
 
 ; Is the move in this hotbar slot ("1".."=") on the "no clicker" list?
 IsNoClick(slot) {
@@ -1182,8 +1622,10 @@ SlotUsed(slot, fromScreen := false) {
     Loop, 12
         if (slotKeys[A_Index] = slot)
             eqSlot := A_Index
-    if (eqSlot != old)
+    if (eqSlot != old) {
         MoveKeys()                       ; a spell in hand or not: Cast Run
+        ComboClicker(eqSlot ? Trim(Hot%eqSlot%) : "")
+    }
     if (eqSlot != old) {                 ; ScreenWatch (cooldown numbers) learns it right away too
         SetTitleMatchMode, 2
         DetectHiddenWindows, On
@@ -1199,6 +1641,104 @@ SlotUsed(slot, fromScreen := false) {
     DetectHiddenWindows, On
     PostMessage, 0x5556, %want%,,, Clicker.ahk ahk_class AutoHotkey
 }
+
+; ----- Combo clicker -----
+; ComboSteps = moves in order, separated by ">"; a move in ( ) may be skipped. Default:
+;   Grapple > (Snarvindur) > Owl Slash > Shadowrush
+; Each move must come within 3 s of the one before. The Clicker turns on (if it's off) at the first move after
+; the start that isn't optional (Owl Slash) - so grappling a wall alone does nothing - and goes back off 1.5 s
+; after the last move, or right away if you switch to a move that isn't next in the combo.
+ComboClicker(name) {
+    global ComboAuto, ComboSteps, comboOn, comboEndSeen, comboPos, comboTick
+    if (!ComboAuto || name = "")
+        return
+    steps := [], opt := []
+    Loop, Parse, ComboSteps, >
+    {
+        st := Trim(A_LoopField)
+        if (st = "")
+            continue
+        o := (SubStr(st, 1, 1) = "(" && SubStr(st, 0) = ")")
+        steps.Push(o ? Trim(SubStr(st, 2, -1)) : st), opt.Push(o)
+    }
+    if (steps.Length() < 2)
+        return
+    onAt := 0                                    ; first required move after the start
+    Loop, % steps.Length() - 1
+        if (!opt[A_Index + 1]) {
+            onAt := A_Index + 1
+            break
+        }
+    if (comboPos && A_TickCount - comboTick > 3000) {   ; too slow: the combo is over
+        if (comboOn)
+            Gosub, ComboOff
+        comboPos := 0
+    }
+    ; next step: skip optional ones
+    found := 0, j := comboPos + 1
+    while (j <= steps.Length()) {
+        if (steps[j] = name) {
+            found := j
+            break
+        }
+        if (!opt[j])
+            break
+        j++
+    }
+    if (!found && name = steps[1])               ; started over
+        found := 1
+    if (!found) {
+        if (comboPos)
+            Log("combo: " name " isn't next - combo over")
+        comboPos := 0
+        if (comboOn)
+            Gosub, ComboOff
+        return
+    }
+    if (found = 1 && comboOn)
+        Gosub, ComboOff
+    comboPos := found, comboTick := A_TickCount
+    Log("combo: step " found " (" name ")")
+    if (onAt && found >= onAt && !comboOn && !comboEndSeen) {
+        SetTitleMatchMode, 2
+        DetectHiddenWindows, On
+        SendMessage, 0x5566, 1,,, Clicker.ahk ahk_class AutoHotkey,,,, 50
+        if (ErrorLevel = 1) {                    ; it was off and is on now
+            comboOn := true
+            Log("combo: Clicker on")
+            SetTimer, ComboTimeout, -8000        ; safety: off after 8 s whatever happens
+        } else
+            Log("combo: Clicker was already on (left alone)")
+    }
+    if (found = steps.Length()) {                ; last move: give the Clicker 1.5 s to click it
+        comboPos := 0
+        if (comboOn) {
+            comboEndSeen := true
+            SetTimer, ComboOff, -1500
+        }
+    }
+}
+
+ComboOff:
+SetTimer, ComboOff, Off
+SetTimer, ComboTimeout, Off
+comboEndSeen := false
+if (comboOn) {
+    comboOn := false
+    Log("combo done: Clicker back off")
+    SetTitleMatchMode, 2
+    DetectHiddenWindows, On
+    PostMessage, 0x5566, 0,,, Clicker.ahk ahk_class AutoHotkey
+}
+return
+
+ComboTimeout:
+if (comboOn) {
+    Log("combo: 8 s safety limit")
+    Gosub, ComboOff
+}
+comboPos := 0
+return
 
 ; ----- Debug beeps (Settings tab) -----
 DebugBeep(which) {
@@ -1575,6 +2115,7 @@ SaveLog() {
         . ", script thinks held: " (held["w"] ? "W " : "") (held["a"] ? "A " : "") (held["s"] ? "S " : "") (held["d"] ? "D " : "") "`n"
     for _, k in ["w", "a", "s", "d", "Up", "Down"]
         t .= k ": you " (GetKeyState(k, "P") ? "HOLD" : "-") ", game gets " (GetKeyState(k) ? "DOWN" : "-") "    "
+    t .= "`nLeft click: you " (GetKeyState("LButton", "P") ? "HOLD" : "-") ", Windows says " (DllCall("GetAsyncKeyState", "Int", 1, "Short") < 0 ? "DOWN" : "-")
     t .= "`n`nLast actions, oldest first:`n"
     if IsObject(logBuf)
         for _, line in logBuf

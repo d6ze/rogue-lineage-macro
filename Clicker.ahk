@@ -48,6 +48,7 @@ IniRead, ovY, %iniFile%, Overlay, y, 20
 holding := false    ; = you are physically holding left click (from AutoHotkey's mouse hook)
 pausedHold := false ; = got paused while you held the button: raw input stays on to know when you let go
 physDown := false   ; = you are physically holding left click (from Windows raw input, a second independent check)
+kbHold := false     ; = Keybinds says you're holding left click (its Cast Run / click block keeps the click from this script)
 lastToggle := 0
 
 ; Second, independent way to see your REAL left button: Windows raw input.
@@ -86,6 +87,8 @@ CreateOverlay()
 OnMessage(0x201, "OvDrag")   ; left-click on the overlay while moving = drag it
 OnMessage(0x5555, "RemoteOn")  ; RogueKeyboard's z sends this to turn the clicker on
 OnMessage(0x5557, "RemoteInv")       ; Keybinds' screen detection: 1 = inventory open, 0 = closed, 2 = detection off
+OnMessage(0x5566, "ComboMsg")         ; Keybinds' combo: 1 = turn on if off (answers 1 if it did), 0 = turn back off
+OnMessage(0x5565, "KeybindsHeld")     ; Keybinds: 1 = you're holding left click (it took the click), 0 = you let go
 OnMessage(0x5556, "RemoteSuppress")  ; Keybinds: 1 = a "no clicker" move is equipped, 0 = switched to something else
 SetTimer, CursorCheck, 30          ; watch whether the mouse cursor is showing (inventory / menus open)
 SetTimer, KeepOnTop, 5000          ; re-apply always-on-top every 5 seconds (Windows sometimes drops it)
@@ -211,6 +214,7 @@ ToggleKey:                     ; runs when you press your toggle key (set with "
 if (A_TickCount - lastToggle < debounceMs)
     return                     ; bounce from a worn button: ignore it
 lastToggle := A_TickCount
+comboOwned := false            ; you switched it yourself: the combo won't switch it back off
 SetClicking(!clicking)
 return
 
@@ -233,7 +237,7 @@ TellWatch(1)
 running := true
 physDown := true                                ; you're holding it right now (the hook saw it, or StartIfHeld checked)
 RawMouse(true)                                  ; from now on raw input reports when you let go
-if (startHeld && !LButtonDown() && !pausedHold)  ; started by StartIfHeld but you let go before raw input was on
+if (startHeld && !LButtonDown() && !pausedHold && !kbHold)  ; started by StartIfHeld but you let go before raw input was on
     physDown := false
 pausedHold := false
 startHeld := false
@@ -243,7 +247,7 @@ DllCall("Winmm.dll\timeBeginPeriod", "UInt", 1)    ; precise 1ms sleeps, only wh
 ; Keep clicking only while EVERY check agrees you're still holding the button: if any one sees you let go, it stops
 ; (Not AutoHotkey's own "released" flag: it sometimes gets a release you didn't make, which stopped the clicking
 ;  after one click while you were still holding. Raw input + the physical state only count your real mouse button.)
-while (clicking && !paused && !curVis && !invOpen && !suppressed && physDown && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe") && !(cursorPause && !invDetect && CursorShowing()))
+while (clicking && !paused && !curVis && !invOpen && !suppressed && physDown && HeldP() && WinActive("ahk_exe RobloxPlayerBeta.exe") && !(cursorPause && !invDetect && CursorShowing()))
 {
     Click
     next += interval
@@ -253,11 +257,11 @@ while (clicking && !paused && !curVis && !invOpen && !suppressed && physDown && 
         next := Now()
 }
 DllCall("Winmm.dll\timeEndPeriod", "UInt", 1)
-Log("clicking STOP: " (!clicking ? "clicker off" : paused ? "backtick pause" : curVis ? "mouse cursor visible / inventory" : invOpen ? "inventory open" : suppressed ? "no-clicker move" : !physDown ? "you let go (raw input)" : !GetKeyState("LButton", "P") ? "you let go (physical state)" : !WinActive("ahk_exe RobloxPlayerBeta.exe") ? "Roblox not active" : "cursor visible"))
+Log("clicking STOP: " (!clicking ? "clicker off" : paused ? "backtick pause" : curVis ? "mouse cursor visible / inventory" : invOpen ? "inventory open" : suppressed ? "no-clicker move" : !physDown ? "you let go (raw input)" : !HeldP() ? "you let go (physical state)" : !WinActive("ahk_exe RobloxPlayerBeta.exe") ? "Roblox not active" : "cursor visible"))
 ; Paused (Snarvindur / a spell equipped, inventory, ...) while you still hold the button? Keep raw input on so we
 ; keep knowing when you really let go: Windows' own button state says "up" now (our last click let go of it),
 ; so on resume that's the only way to tell you're still holding.
-pausedHold := physDown && holding && GetKeyState("LButton", "P") && clicking
+pausedHold := physDown && (holding || kbHold) && HeldP() && clicking
     && (paused || curVis || invOpen || suppressed) && WinActive("ahk_exe RobloxPlayerBeta.exe")
 TellWatch(0)
 if (!pausedHold)
@@ -271,6 +275,7 @@ return
 
 ~LButton Up::
 holding := false
+kbHold := false                                 ; the release reached this script: you let go
 if (clicking && GetKeyState("LButton", "P"))
     Log("!! a button RELEASE arrived but you're still holding it (fake release) - this would stop the clicking")
 else if (clicking)
@@ -369,7 +374,7 @@ CreateOverlay() {
 ; This runs for EVERY mouse movement while you hold the button (1000+ times a second on a gaming
 ; mouse), so it's kept as cheap as possible: one buffer made once, one call per message.
 OnRawInput(wParam, lParam) {
-    global physDown, pausedHold, running
+    global physDown, pausedHold, running, kbHold
     static hdr := 8 + 2 * A_PtrSize          ; size of RAWINPUTHEADER
     static full := hdr + 24                  ; + RAWMOUSE: a mouse report is always this size
     static raw, made := VarSetCapacity(raw, 8 + 2 * A_PtrSize + 24, 0)
@@ -383,6 +388,7 @@ OnRawInput(wParam, lParam) {
     flags := NumGet(raw, hdr + 4, "UShort")   ; usButtonFlags
     if (flags & 0x0002) {                     ; left button released
         physDown := false
+        kbHold := false
         if (pausedHold && !running) {          ; let go while paused: stop listening until the next clicking starts
             pausedHold := false
             RawMouse(false)
@@ -463,15 +469,74 @@ MakeTone(path, freq, ms, vol) {
 ; admin window / Ctrl+Alt+Del), so Windows' own button state must agree too. Otherwise it would start clicking
 ; with nothing to stop it until your next click.
 StartIfHeld() {
-    global holding, running, startHeld, pausedHold, physDown
-    Log("resume check: " (running ? "already clicking" : !GetKeyState("LButton", "P") ? "not holding (hook)" : !WinActive("ahk_exe RobloxPlayerBeta.exe") ? "Roblox not active" : LButtonDown() ? "holding -> start" : (pausedHold && physDown) ? "still holding since the pause -> start" : "Windows says not holding -> wait for your next click"))
-    ; held = Windows says the button is down, or we were clicking, got paused, and raw input hasn't seen you let go
-    if (!running && GetKeyState("LButton", "P") && WinActive("ahk_exe RobloxPlayerBeta.exe")
-        && (LButtonDown() || (pausedHold && physDown))) {
+    global holding, running, startHeld, pausedHold, physDown, kbHold
+    Log("resume check: " (running ? "already clicking" : !HeldP() ? "not holding (hook)" : !WinActive("ahk_exe RobloxPlayerBeta.exe") ? "Roblox not active" : kbHold ? "holding (Keybinds says) -> start" : LButtonDown() ? "holding -> start" : (pausedHold && physDown) ? "still holding since the pause -> start" : "Windows says not holding -> wait for your next click"))
+    ; held = Windows says the button is down, or we were clicking, got paused, and raw input hasn't seen you let go,
+    ; or Keybinds took the click and says you're holding it
+    if (!running && HeldP() && WinActive("ahk_exe RobloxPlayerBeta.exe")
+        && (kbHold || LButtonDown() || (pausedHold && physDown))) {
         holding := true
         startHeld := true
         SetTimer, RunClicks, -1
     }
+}
+
+; Keybinds said "holding", but you tabbed out: the release happened outside Roblox where neither script sees it.
+; Forget the hold, or tabbing back in would start clicking with nobody holding the button.
+KbHoldWatch:
+if (!kbHold) {
+    SetTimer, KbHoldWatch, Off
+    return
+}
+if (!WinActive("ahk_exe RobloxPlayerBeta.exe")) {
+    kbHold := false
+    physDown := false
+    SetTimer, KbHoldWatch, Off
+    Log("left Roblox: forgot Keybinds' 'holding left click'")
+}
+return
+
+ComboTurnOn:
+Log("combo started: ON")
+SetClicking(true)
+return
+
+ComboTurnOff:
+SetClicking(false)
+return
+
+; Holding left click, by this script's hook - or by Keybinds when its hotkey kept the click from this script
+HeldP() {
+    global kbHold
+    return kbHold || GetKeyState("LButton", "P")
+}
+
+ComboMsg(wParam, lParam, msg, hwnd) {
+    global clicking, comboOwned
+    if (wParam) {
+        if (clicking)
+            return 0                      ; already on (you turned it on): leave it alone
+        comboOwned := true
+        SetTimer, ComboTurnOn, -1         ; answer right away, switch on just after
+        return 1
+    }
+    if (comboOwned && clicking) {
+        Log("combo done: OFF")
+        SetTimer, ComboTurnOff, -1
+    }
+    comboOwned := false
+    return 0
+}
+
+KeybindsHeld(wParam, lParam, msg, hwnd) {
+    global kbHold, physDown
+    kbHold := (wParam != 0)
+    if (kbHold) {
+        physDown := true                      ; raw input never saw this press (Keybinds kept it)
+        SetTimer, KbHoldWatch, 200            ; if you let go outside Roblox, Keybinds never hears it: forget it then
+    }
+    Log("Keybinds: you're " (kbHold ? "holding" : "letting go of") " left click")
+    return 1
 }
 
 ; Windows' own left-button state (doesn't depend on AutoHotkey's hook). Only trustworthy while this script

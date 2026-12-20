@@ -22,6 +22,8 @@ CdDefaults() {
     t["Bane"] := "35,"
     t["Blade Crash"] := "20,"
     t["Blade Flash"] := "10,"
+    t["Bladeflip"] := "15,"
+    t["Blade Flip"] := "15,"
     t["Bloodletter"] := "15,"
     t["Brandish"] := "11,"
     t["Calm Mind"] := "45,"
@@ -131,6 +133,14 @@ AllSpells() {
 ; Spells that can be snapped (right-click)
 SnappableSpells() {
     return "Celeritas, Trickstus, Sagitta Sol, Hystericus, Tenebris, Viribus, Velo, Telorum, Armis, Gate, Snarvindur, Ignis, Gelidus, Nocere, Manus Dei, Fimbulvetr, Contrarium, Percutiens, Hoppa, Verdien, Floresco"
+}
+
+; Verto only resets weapon moves. Moves that AREN'T tied to your weapon keep their cooldown:
+; Grapple, Dragon Sage moves, Oni moves (spells are skipped separately - see AllSpells)
+VertoKeeps() {
+    return "Grapple"
+        . ", Lightning Drop, Lightning Elbow, Monastic Stance"      ; Dragon Sage
+        . ", Demon Flip, Axe Kick, Demon Step"                       ; Oni
 }
 
 ; Snarvindur cast normally (left-click) puts every snap spell on this cooldown (seconds)
